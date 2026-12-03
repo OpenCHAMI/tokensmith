@@ -115,6 +115,19 @@ var serveCmd = &cobra.Command{
 		if tlsKeyFile == "" {
 			tlsKeyFile = os.Getenv("TOKENSMITH_TLS_KEY_FILE")
 		}
+		if excludeLoggingPaths == "" {
+			excludeLoggingPaths = os.Getenv("TOKENSMITH_EXCLUDE_LOGGING_PATHS")
+		}
+
+		// Parse exclude logging paths (comma-separated)
+		var excludePaths []string
+		if excludeLoggingPaths != "" {
+			for _, path := range strings.Split(excludeLoggingPaths, ",") {
+				if trimmed := strings.TrimSpace(path); trimmed != "" {
+					excludePaths = append(excludePaths, trimmed)
+				}
+			}
+		}
 
 		// Create token service configuration
 		serviceConfig := tokenservice.Config{
@@ -138,6 +151,7 @@ var serveCmd = &cobra.Command{
 			ServiceIdentityCAPath:      serviceIdentityCAPath,
 			TLSCertFile:                tlsCertFile,
 			TLSKeyFile:                 tlsKeyFile,
+			ExcludeLoggingPaths:        excludePaths,
 		}
 
 		// Create key manager
@@ -217,6 +231,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serviceIdentityCAPath, "service-identity-ca", "", "Path to PEM CA bundle trusted for inbound service identity client certificates (or set TOKENSMITH_SERVICE_IDENTITY_CA)")
 	serveCmd.Flags().StringVar(&tlsCertFile, "tls-cert-file", "", "Path to TLS server certificate PEM (or set TOKENSMITH_TLS_CERT_FILE)")
 	serveCmd.Flags().StringVar(&tlsKeyFile, "tls-key-file", "", "Path to TLS server private key PEM (or set TOKENSMITH_TLS_KEY_FILE)")
+	serveCmd.Flags().StringVar(&excludeLoggingPaths, "exclude-logging-paths", "", "Comma-separated list of paths to exclude from logging (or set TOKENSMITH_EXCLUDE_LOGGING_PATHS)")
 
 	rootCmd.AddCommand(serveCmd)
 	serveCmd.Flags().StringVar(&rfc8693BootstrapStorePath, "rfc8693-bootstrap-store", "", "Path to RFC 8693 bootstrap token store (or set TOKENSMITH_RFC8693_BOOTSTRAP_STORE; default: ./data/bootstrap-tokens)")

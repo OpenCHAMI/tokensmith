@@ -79,6 +79,7 @@ Starts the TokenSmith service.
 | `--service-identity-ca` | PEM CA bundle trusted for inbound service-identity mTLS client certificates, or `TOKENSMITH_SERVICE_IDENTITY_CA` | `""` |
 | `--tls-cert-file` | HTTPS server certificate PEM, or `TOKENSMITH_TLS_CERT_FILE` | `""` |
 | `--tls-key-file` | HTTPS server private key PEM, or `TOKENSMITH_TLS_KEY_FILE` | `""` |
+| `--exclude-logging-paths` | Comma-separated list of paths to exclude from logging, or `TOKENSMITH_EXCLUDE_LOGGING_PATHS` | `""` |
 | `--non-enforcing` | Skip strict validation checks and only log errors | `false` |
 | `--config` | Path to JSON config file | `""` |
 
