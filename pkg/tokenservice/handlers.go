@@ -282,34 +282,47 @@ func (s *TokenService) HealthHandler(w http.ResponseWriter, r *http.Request) {
 func (s *TokenService) newRouter(logger zerolog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(preserveSocketPeer)
-	r.Use(openchami_logger.OpenCHAMILogger(logger))
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.StripSlashes)
 	r.Use(middleware.Timeout(60 * time.Second))
 
-	r.Get("/health", s.HealthHandler)
-	r.Route("/.well-known", func(r chi.Router) {
-		r.Get("/jwks.json", s.JWKSHandler)
-	})
-	r.Route("/oauth", func(r chi.Router) {
-		r.Group(func(r chi.Router) {
-			r.Use(oidc.RequireToken)
-			r.Use(s.withCurrentOIDCProvider)
-			r.Post("/exchange", s.TokenExchangeHandler)
+	isDebug := logger.GetLevel() <= zerolog.DebugLevel &&
+		zerolog.GlobalLevel() <= zerolog.DebugLevel
+
+	// Register unlogged health probe endpoint (unless debug logging is enabled)
+	if !isDebug {
+		r.Get("/health", s.HealthHandler)
+	}
+
+	r.Group(func(r chi.Router) {
+		r.Use(openchami_logger.OpenCHAMILogger(logger))
+
+		if isDebug {
+			r.Get("/health", s.HealthHandler)
+		}
+		r.Route("/.well-known", func(r chi.Router) {
+			r.Get("/jwks.json", s.JWKSHandler)
 		})
-		r.Post("/revoke", s.RevokeTokenHandler)
+		r.Route("/oauth", func(r chi.Router) {
+			r.Group(func(r chi.Router) {
+				r.Use(oidc.RequireToken)
+				r.Use(s.withCurrentOIDCProvider)
+				r.Post("/exchange", s.TokenExchangeHandler)
+			})
+			r.Post("/revoke", s.RevokeTokenHandler)
+		})
+		r.Route("/admin/oidc", func(r chi.Router) {
+			r.Get("/config", s.OIDCConfigStatusHandler)
+			r.Post("/config", s.OIDCConfigHandler)
+		})
+		// RFC 8693 token endpoint for bootstrap and refresh token grants
+		// See: https://datatracker.ietf.org/doc/html/rfc8693
+		r.Post("/oauth/token", s.OAuthTokenHandler)
+		r.Post("/token", s.OAuthTokenHandler) // Alias for compatibility
+		r.Post("/service-identity/session", s.ServiceIdentitySessionHandler)
 	})
-	r.Route("/admin/oidc", func(r chi.Router) {
-		r.Get("/config", s.OIDCConfigStatusHandler)
-		r.Post("/config", s.OIDCConfigHandler)
-	})
-	// RFC 8693 token endpoint for bootstrap and refresh token grants
-	// See: https://datatracker.ietf.org/doc/html/rfc8693
-	r.Post("/oauth/token", s.OAuthTokenHandler)
-	r.Post("/token", s.OAuthTokenHandler) // Alias for compatibility
-	r.Post("/service-identity/session", s.ServiceIdentitySessionHandler)
 
 	return r
 }
