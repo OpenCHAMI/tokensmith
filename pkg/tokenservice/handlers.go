@@ -318,7 +318,7 @@ func skipHealthLogging(logger zerolog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		loggedHandler := openchami_logger.OpenCHAMILogger(logger)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if logger.GetLevel() > zerolog.DebugLevel && zerolog.GlobalLevel() > zerolog.DebugLevel && r.URL.Path == "/health" {
+			if r.URL.Path == "/health" {
 				next.ServeHTTP(w, r)
 				return
 			}
