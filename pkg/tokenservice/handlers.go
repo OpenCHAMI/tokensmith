@@ -282,9 +282,9 @@ func (s *TokenService) HealthHandler(w http.ResponseWriter, r *http.Request) {
 func (s *TokenService) newRouter(logger zerolog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(preserveSocketPeer)
-	r.Use(openchami_logger.OpenCHAMILogger(logger))
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
+	r.Use(skipHealthLogging(logger))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.StripSlashes)
 	r.Use(middleware.Timeout(60 * time.Second))
@@ -312,6 +312,19 @@ func (s *TokenService) newRouter(logger zerolog.Logger) http.Handler {
 	r.Post("/service-identity/session", s.ServiceIdentitySessionHandler)
 
 	return r
+}
+
+func skipHealthLogging(logger zerolog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		loggedHandler := openchami_logger.OpenCHAMILogger(logger)(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			loggedHandler.ServeHTTP(w, r)
+		})
+	}
 }
 
 // Start starts the HTTP server.
