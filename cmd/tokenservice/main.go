@@ -36,6 +36,7 @@ var (
 	tlsCertFile                string
 	tlsKeyFile                 string
 	maxExchangeSessionLifetime string
+	debug                      bool
 )
 
 var rootCmd = &cobra.Command{
