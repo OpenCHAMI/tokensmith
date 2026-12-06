@@ -287,3 +287,128 @@ func TestTokenExchangeHandler_LogsGeneratedClaimValidationCategory(t *testing.T)
 	assert.Contains(t, logs.String(), "generate_token")
 	assert.NotContains(t, logs.String(), tokenValue)
 }
+
+func TestSetupLogging_ExcludesConfiguredPaths(t *testing.T) {
+	svc := newTestTokenService(t, Config{
+		Issuer:              "http://tokensmith.test",
+		ClusterID:           "cluster-test",
+		OpenCHAMIID:         "openchami-test",
+		ExcludeLoggingPaths: []string{"/health", "/metrics", "/ready"},
+	})
+
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+
+	handler := svc.setupLogging(logger)
+
+	handlerCalled := false
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	h := handler(nextHandler)
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+
+	require.True(t, handlerCalled)
+	assert.Empty(t, logs.String(), "excluded path should not produce log output")
+}
+
+func TestSetupLogging_LogsNonExcludedPaths(t *testing.T) {
+	svc := newTestTokenService(t, Config{
+		Issuer:              "http://tokensmith.test",
+		ClusterID:           "cluster-test",
+		OpenCHAMIID:         "openchami-test",
+		ExcludeLoggingPaths: []string{"/health", "/metrics"},
+	})
+
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+
+	handler := svc.setupLogging(logger)
+
+	handlerCalled := false
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	h := handler(nextHandler)
+
+	req := httptest.NewRequest(http.MethodGet, "/oauth/exchange", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+
+	require.True(t, handlerCalled)
+	assert.NotEmpty(t, logs.String(), "non-excluded path should produce log output")
+}
+
+func TestSetupLogging_EmptyExcludeListLogsAll(t *testing.T) {
+	svc := newTestTokenService(t, Config{
+		Issuer:              "http://tokensmith.test",
+		ClusterID:           "cluster-test",
+		OpenCHAMIID:         "openchami-test",
+		ExcludeLoggingPaths: []string{},
+	})
+
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+
+	handler := svc.setupLogging(logger)
+
+	handlerCalled := false
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	h := handler(nextHandler)
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+
+	require.True(t, handlerCalled)
+	assert.NotEmpty(t, logs.String(), "empty exclude list should log all paths")
+}
+
+func TestSetupLogging_MultipleExcludedPaths(t *testing.T) {
+	svc := newTestTokenService(t, Config{
+		Issuer:              "http://tokensmith.test",
+		ClusterID:           "cluster-test",
+		OpenCHAMIID:         "openchami-test",
+		ExcludeLoggingPaths: []string{"/health", "/metrics", "/ready", "/admin/oidc/config"},
+	})
+
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+
+	handler := svc.setupLogging(logger)
+
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := handler(nextHandler)
+
+	// Test excluded paths
+	excludedPaths := []string{"/health", "/metrics", "/ready", "/admin/oidc/config"}
+	for _, path := range excludedPaths {
+		logs.Reset()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+
+		assert.Empty(t, logs.String(), "path %s should be excluded from logging", path)
+	}
+
+	// Test non-excluded paths
+	nonExcludedPaths := []string{"/oauth/exchange", "/token", "/service-identity/session"}
+	for _, path := range nonExcludedPaths {
+		logs.Reset()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+
+		assert.NotEmpty(t, logs.String(), "path %s should be logged", path)
+	}
+}
