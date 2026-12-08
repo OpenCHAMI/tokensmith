@@ -49,6 +49,18 @@ func (e *tokenRequestError) Error() string {
 
 func (e *tokenRequestError) Unwrap() error { return e.cause }
 
+func isTransientTokenRequestError(err error) bool {
+	var requestErr *tokenRequestError
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	return requestErr.stage == "transport" ||
+		(requestErr.stage == "response-body" && requestErr.status == http.StatusOK) ||
+		requestErr.status == http.StatusRequestTimeout ||
+		requestErr.status == http.StatusTooManyRequests ||
+		(requestErr.status >= 500 && requestErr.status < 600)
+}
+
 func isGuaranteedPreSendBootstrapError(err error) bool {
 	var requestErr *tokenRequestError
 	return errors.As(err, &requestErr) && !requestErr.sent && requestErr.stage == "transport"

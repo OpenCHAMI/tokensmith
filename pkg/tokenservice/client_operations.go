@@ -59,7 +59,8 @@ func (c *ServiceClient) initializeToken(ctx context.Context) error {
 	return fmt.Errorf("bootstrap token exchange failed after %d attempts: %w", c.bootstrapMaxAttempts, lastErr)
 }
 
-// StartAutoRefresh polls the shared refresh path until ctx is canceled.
+// StartAutoRefresh polls the shared refresh path. Transient failures during
+// mTLS replacement are retried at the next interval.
 func (c *ServiceClient) StartAutoRefresh(ctx context.Context) {
 	ticker := time.NewTicker(c.autoInterval)
 	defer ticker.Stop()
@@ -69,7 +70,8 @@ func (c *ServiceClient) StartAutoRefresh(ctx context.Context) {
 			return
 		case <-ticker.C:
 			err := c.refreshTokenIfNeeded(ctx, true)
-			if errors.Is(err, ErrRefreshTokenExpired) || (err != nil && c.isRefreshTokenExpired()) {
+			if errors.Is(err, ErrRefreshTokenExpired) ||
+				(err != nil && c.isRefreshTokenExpired() && !isTransientTokenRequestError(err)) {
 				return
 			}
 		}

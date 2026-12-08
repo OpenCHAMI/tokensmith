@@ -189,8 +189,48 @@ func TestServiceClientStartAutoRefresh_ReacquiresMTLSSessionAfterTerminalExpiry(
 	waitForLifecycle(t, done, "auto-refresh shutdown")
 }
 
-func TestServiceClientStartAutoRefresh_StopsAfterTerminalMTLSFailure(t *testing.T) {
-	// Given: terminal expiry with a replacement endpoint that fails once.
+func TestServiceClientStartAutoRefresh_RetriesTransientMTLSFailure(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		fail func(http.ResponseWriter)
+	}{
+		{"upstream unavailable", func(w http.ResponseWriter) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		}},
+		{"connection interrupted", func(http.ResponseWriter) { panic(http.ErrAbortHandler) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "metadata-service")
+			var calls atomic.Int32
+			server := newServiceIdentityTLSServer(t, caPEM, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/service-identity/session", r.URL.Path)
+				if calls.Add(1) == 1 {
+					test.fail(w)
+					return
+				}
+				assert.NoError(t, writeLifecycleToken(w, "recovered-access", "recovered-refresh"))
+			}))
+			client := newTerminallyExpiredServiceClient(t, server.URL, certPath, keyPath, WithHTTPClient(server.Client()), WithAutoRefreshInterval(time.Millisecond))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				client.StartAutoRefresh(ctx)
+			}()
+
+			require.Eventually(t, func() bool { return client.Stats().RefreshSuccesses == 1 }, lifecycleTestTimeout, time.Millisecond)
+			require.Equal(t, "recovered-access", client.GetServiceToken().Token)
+			assert.Equal(t, int32(2), calls.Load())
+			assert.Equal(t, uint64(1), client.Stats().RefreshFailures)
+			cancel()
+			waitForLifecycle(t, done, "auto-refresh shutdown")
+		})
+	}
+}
+
+func TestServiceClientStartAutoRefresh_StopsAfterPermanentMTLSFailure(t *testing.T) {
+	// Given: terminal expiry and a replacement endpoint that denies authorization.
 	caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "metadata-service")
 	called := make(chan struct{})
 	var calls atomic.Int32
@@ -198,15 +238,17 @@ func TestServiceClientStartAutoRefresh_StopsAfterTerminalMTLSFailure(t *testing.
 		if calls.Add(1) == 1 {
 			close(called)
 		}
-		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+		http.Error(writer, "forbidden", http.StatusForbidden)
 	}))
 	client := newTerminallyExpiredServiceClient(t, server.URL, certPath, keyPath, WithHTTPClient(server.Client()), WithAutoRefreshInterval(time.Millisecond))
 	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	// When: automatic refresh reaches the terminal mTLS transition.
 	go func() {
 		defer close(done)
-		client.StartAutoRefresh(context.Background())
+		client.StartAutoRefresh(ctx)
 	}()
 	waitForLifecycle(t, called, "terminal mTLS request")
 
