@@ -1,7 +1,6 @@
 package tokenservice
 
 import (
-	"crypto/rsa"
 	"io"
 	"net/http"
 	"os"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/openchami/tokensmith/pkg/deviceauth"
+	"github.com/openchami/tokensmith/pkg/keys"
 	"github.com/rs/zerolog/log"
 )
 
@@ -39,19 +39,29 @@ func (s *TokenService) ConfigureDeviceAuth(config *deviceauth.Config) error {
 	if err != nil {
 		return deviceauth.ErrDenied
 	}
-	key, err := s.TokenManager.GetKeyManager().GetPrivateKey()
+	keyManager := s.TokenManager.GetKeyManager()
+	if keyManager == nil {
+		return deviceauth.ErrDenied
+	}
+	privateKey, err := keyManager.GetRSAPrivateKey()
+	if err != nil || privateKey == nil || privateKey.N == nil || privateKey.N.Sign() <= 0 {
+		return deviceauth.ErrDenied
+	}
+	// Device sessions use the RSA public key and key ID published by JWKS.
+	publicKey, err := keyManager.GetRSAPublicKey()
+	if err != nil || publicKey == nil || publicKey.N == nil || publicKey.N.Sign() <= 0 || publicKey.E <= 0 ||
+		!privateKey.PublicKey.Equal(publicKey) {
+		return deviceauth.ErrDenied
+	}
+	keyID, err := keyManager.GetKid()
 	if err != nil {
 		return deviceauth.ErrDenied
 	}
-	rsaKey, ok := key.(*rsa.PrivateKey)
-	if !ok {
+	thumbprint, err := keys.RFC7638Thumbprint(publicKey)
+	if err != nil || keyID != thumbprint {
 		return deviceauth.ErrDenied
 	}
-	keyID, err := s.TokenManager.GetKeyManager().GetKid()
-	if err != nil {
-		return deviceauth.ErrDenied
-	}
-	signer, err := deviceauth.NewKeyRing(keyID, rsaKey)
+	signer, err := deviceauth.NewKeyRing(keyID, privateKey)
 	if err != nil {
 		return deviceauth.ErrDenied
 	}

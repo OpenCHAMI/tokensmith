@@ -2,6 +2,8 @@ package tokenservice
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -148,6 +150,68 @@ func TestDeviceAuthConfigurationRejectsUnsafeSecretsAndSigningPolicy(t *testing.
 			}
 			if service.deviceAuth != nil {
 				t.Fatal("failed configuration partially enabled authority")
+			}
+		})
+	}
+}
+
+func TestDeviceAuthConfigurationRequiresSigningKeyToMatchJWKS(t *testing.T) {
+	otherKey, err := rsa.GenerateKey(rand.Reader, keys.MinRSAKeySize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		publicKey *rsa.PublicKey
+		change    func(*rsa.PrivateKey, *rsa.PublicKey)
+		want      error
+	}{
+		{name: "matching public key"},
+		{
+			name:      "different public key",
+			publicKey: &otherKey.PublicKey,
+			want:      deviceauth.ErrDenied,
+		},
+		{
+			name: "incomplete public key",
+			change: func(_ *rsa.PrivateKey, publicKey *rsa.PublicKey) {
+				publicKey.N = nil
+			},
+			want: deviceauth.ErrDenied,
+		},
+		{
+			name: "stale key ID",
+			change: func(privateKey *rsa.PrivateKey, publicKey *rsa.PublicKey) {
+				// Replace both keys in place so the manager still has the original ID.
+				*privateKey = *otherKey
+				*publicKey = otherKey.PublicKey
+			},
+			want: deviceauth.ErrDenied,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service, config := deviceAuthServiceFixture(t)
+			manager := service.TokenManager.GetKeyManager()
+			privateKey, err := manager.GetRSAPrivateKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			publicKey := privateKey.PublicKey
+			if tc.publicKey != nil {
+				publicKey = *tc.publicKey
+			}
+			if err := manager.SetKeyPair(privateKey, &publicKey); err != nil {
+				t.Fatal(err)
+			}
+			if tc.change != nil {
+				tc.change(privateKey, &publicKey)
+			}
+			if err := service.ConfigureDeviceAuth(config); err != tc.want {
+				t.Fatalf("ConfigureDeviceAuth returned %v, want %v", err, tc.want)
+			}
+			if (service.deviceAuth != nil) != (tc.want == nil) {
+				t.Fatal("device authority state does not match configuration result")
 			}
 		})
 	}
