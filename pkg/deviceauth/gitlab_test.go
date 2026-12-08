@@ -137,6 +137,47 @@ func TestGitLabHTTPSIdentityAndInheritedMembership(t *testing.T) {
 		})
 	}
 }
+
+func TestGitLabMembershipState(t *testing.T) {
+	tests := []struct {
+		name  string
+		state string
+		want  int
+	}{
+		{name: "omitted on Community Edition", want: 30},
+		{name: "active", state: `,"membership_state":"active"`, want: 30},
+		{name: "awaiting", state: `,"membership_state":"awaiting"`},
+		{name: "unknown", state: `,"membership_state":"unknown"`},
+		{name: "empty", state: `,"membership_state":""`},
+		{name: "null", state: `,"membership_state":null`},
+		{name: "non-string", state: `,"membership_state":1`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":207,"access_level":30` + tt.state + `}`))
+			}))
+			defer server.Close()
+
+			c := config()
+			c.Issuer = server.URL
+			g, err := NewGitLab(c, "verifier-secret")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.client.Transport = server.Client().Transport
+			var wantErr error
+			if tt.want == 0 {
+				wantErr = ErrDenied
+			}
+			level, err := g.Membership(context.Background(), 207)
+			if level != tt.want || err != wantErr {
+				t.Fatalf("Membership returned (%d, %v), want (%d, %v)", level, err, tt.want, wantErr)
+			}
+		})
+	}
+}
+
 func TestGitLabDeviceRefreshRevokeWire(t *testing.T) {
 	for _, mode := range []string{"success", "pending", "slow_down", "access_denied", "expired_token", "invalid_grant", "bad_scope", "id-token", "redirect-uri"} {
 		t.Run(mode, func(t *testing.T) {

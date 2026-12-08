@@ -182,12 +182,20 @@ func (g *GitLab) Verify(ctx context.Context, access string, now time.Time) (Iden
 // It uses the separate verifier credential, not the user's read_user token.
 func (g *GitLab) Membership(ctx context.Context, user int64) (int, error) {
 	var member struct {
-		ID    int64 `json:"id"`
-		Level int   `json:"access_level"`
+		ID              int64           `json:"id"`
+		Level           int             `json:"access_level"`
+		MembershipState json.RawMessage `json:"membership_state"`
 	}
 	status, err := g.call(ctx, "/api/v4/projects/"+strconv.FormatInt(g.config.ProjectID, 10)+"/members/all/"+strconv.FormatInt(user, 10), g.verifier, nil, &member)
 	if err != nil || status != 200 || member.ID != user {
 		return 0, ErrDenied
+	}
+	// GitLab Community Edition may omit membership_state.
+	if member.MembershipState != nil {
+		var state string
+		if json.Unmarshal(member.MembershipState, &state) != nil || state != "active" {
+			return 0, ErrDenied
+		}
 	}
 	return member.Level, nil
 }
