@@ -19,6 +19,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestServiceIdentityRefresh_CapsAccessTokenAtPolicyExpiry(t *testing.T) {
+	service := newTestTokenService(t, Config{
+		Issuer: "https://tokensmith.test", ClusterID: "cluster-a", OpenCHAMIID: "openchami-a",
+		RFC8693BootstrapStorePath: t.TempDir(), RFC8693RefreshStorePath: t.TempDir(),
+		ServiceIdentityPolicyStorePath: t.TempDir(),
+	})
+	t.Cleanup(func() { require.NoError(t, service.Close()) })
+	now := time.Now().UTC()
+	policy := serviceIdentityPolicyForHandler(now, "boot-service")
+	policy.ExpiresAt = now.Add(2 * time.Minute)
+	policy.RefreshTTL = 2 * time.Minute
+	require.NoError(t, service.serviceIdentityPolicyStore.Save(policy))
+	activePolicy, err := service.serviceIdentityPolicyStore.GetActive(policy.Subject, now)
+	require.NoError(t, err)
+	refreshToken, familyID, err := service.generateServiceIdentityRefreshTokenUntil(activePolicy, now, policy.ExpiresAt)
+	require.NoError(t, err)
+
+	response := httpResponseFor(t, service.newRouter(zerolog.Nop()), refreshRequest(refreshToken))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var refreshed OAuthTokenResponse
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&refreshed))
+	claims, _, err := service.TokenManager.ParseToken(refreshed.AccessToken)
+	require.NoError(t, err)
+	require.Equal(t, policy.ExpiresAt.Unix(), claims.ExpiresAt.Unix())
+	require.Positive(t, refreshed.ExpiresIn)
+	require.LessOrEqual(t, time.Duration(refreshed.ExpiresIn)*time.Second, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
+
+	family, err := service.refreshTokenStore.GetFamily(familyID)
+	require.NoError(t, err)
+	require.Equal(t, policy.ExpiresAt, family.ExpiresAt)
+	require.Equal(t, HashBootstrapToken(refreshed.RefreshToken), family.CurrentTokenHash)
+}
+
 func TestServiceIdentityRefresh_RejectsRevokedPolicyAfterRestart(t *testing.T) {
 	// Given: a real mTLS-issued family and a replacement service observing the same durable stores.
 	caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "boot-service")

@@ -134,7 +134,12 @@ type mintedAccessToken struct {
 var generateServiceTokenForOAuth = (*TokenService).generateServiceTokenResult
 
 func (s *TokenService) generateServiceTokenResult(subject, audience string, scopes []string, ttl time.Duration) (mintedAccessToken, error) {
-	return s.generateServiceTokenWithContextResult(subject, audience, scopes, ttl, "bootstrap_exchange", "bootstrap_token_exchange", "bootstrap-exchange")
+	now := time.Now()
+	return s.generateServiceTokenResultUntil(subject, audience, scopes, now, now.Add(ttl))
+}
+
+func (s *TokenService) generateServiceTokenResultUntil(subject, audience string, scopes []string, issuedAt, expiresAt time.Time) (mintedAccessToken, error) {
+	return s.generateServiceTokenAtResult(subject, audience, scopes, issuedAt, expiresAt, "bootstrap_exchange", "bootstrap_token_exchange", "bootstrap-exchange")
 }
 
 func (s *TokenService) generateServiceIdentityTokenUntil(subject, audience string, scopes []string, issuedAt, expiresAt time.Time) (string, error) {
