@@ -321,9 +321,9 @@ func TestConfigBudgetAndFixedAuthority(t *testing.T) {
 
 func TestGitLabMembershipExpiry(t *testing.T) {
 	for _, tt := range []struct {
-		name, expiry string
-		cutoff       time.Time
-		wantErr      error
+		name, expiry, timeZone string
+		cutoff                 time.Time
+		wantErr                error
 	}{
 		{name: "omitted"},
 		{name: "null", expiry: `,"expires_at":null`},
@@ -332,6 +332,31 @@ func TestGitLabMembershipExpiry(t *testing.T) {
 			expiry: `,"expires_at":"2096-02-29"`,
 			cutoff: time.Date(2096, time.February, 28, 10, 0, 0, 0, time.UTC),
 		},
+		{
+			name:     "UTC override",
+			expiry:   `,"expires_at":"2096-02-29"`,
+			timeZone: "UTC",
+			cutoff:   time.Date(2096, time.February, 29, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "Denver summer time",
+			expiry:   `,"expires_at":"2026-07-01"`,
+			timeZone: "America/Denver",
+			cutoff:   time.Date(2026, time.July, 1, 6, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "Havana repeats midnight",
+			expiry:   `,"expires_at":"2026-11-01"`,
+			timeZone: "America/Havana",
+			cutoff:   time.Date(2026, time.November, 1, 4, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "Havana skips midnight",
+			expiry:   `,"expires_at":"2026-03-08"`,
+			timeZone: "America/Havana",
+			cutoff:   time.Date(2026, time.March, 8, 5, 0, 0, 0, time.UTC),
+		},
+		{name: "zero instant", expiry: `,"expires_at":"0001-01-01"`, timeZone: "UTC", wantErr: ErrDenied},
 		{name: "impossible date", expiry: `,"expires_at":"2096-02-30"`, wantErr: ErrDenied},
 		{name: "noncanonical date", expiry: `,"expires_at":"2096-2-9"`, wantErr: ErrDenied},
 		{name: "unexpected timestamp", expiry: `,"expires_at":"2096-02-29T00:00:00Z"`, wantErr: ErrDenied},
@@ -346,6 +371,7 @@ func TestGitLabMembershipExpiry(t *testing.T) {
 
 			c := config()
 			c.Issuer = server.URL
+			c.GitLabTimeZone = tt.timeZone
 			g, err := NewGitLab(c, "verifier-secret")
 			if err != nil {
 				t.Fatal(err)
@@ -354,6 +380,18 @@ func TestGitLabMembershipExpiry(t *testing.T) {
 			level, cutoff, err := g.membershipWithExpiry(ctx, 207)
 			if err != tt.wantErr || !cutoff.Equal(tt.cutoff) || (err == nil && level != 30) {
 				t.Fatalf("membership returned (%d, %v, %v), expected cutoff %v and error %v", level, cutoff, err, tt.cutoff, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestGitLabRejectsInvalidTimeZone(t *testing.T) {
+	for _, zone := range []string{"Local", "Not/A_Zone"} {
+		t.Run(zone, func(t *testing.T) {
+			c := config()
+			c.GitLabTimeZone = zone
+			if _, err := NewGitLab(c, "verifier-secret"); err != ErrDenied {
+				t.Fatalf("NewGitLab error = %v, want %v", err, ErrDenied)
 			}
 		})
 	}

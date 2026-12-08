@@ -28,9 +28,12 @@ The provider answers two separate questions:
 2. What can that user do in the configured project? A separate, private verifier
    credential reads `/members/all/ID`, including inherited membership. An omitted
    or null `expires_at` has no known cutoff. A supplied expiry must be a GitLab
-   calendar date (`YYYY-MM-DD`). The broker uses midnight UTC+14, the earliest
-   midnight across current civil timezones, because the response has no timezone.
-   This can end authority earlier than the GitLab instance's local midnight.
+   calendar date (`YYYY-MM-DD`). Set `device_auth.gitlab_time_zone` to the
+   GitLab instance's configured IANA timezone, such as `America/Denver` or
+   `UTC`, to use the start of that date in that zone. If omitted or empty, the
+   broker uses UTC+14, the earliest midnight across current civil timezones.
+   That default can end authority before the GitLab instance's local midnight.
+   Invalid timezone names and `Local` fail broker startup.
 
 The server configuration selects the HTTPS origin, application and project.
 Requests cannot select those values or their own role. Redirects are refused;

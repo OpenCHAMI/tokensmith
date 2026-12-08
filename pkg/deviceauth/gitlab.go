@@ -35,6 +35,7 @@ type GitLab struct {
 	config   Config
 	client   *http.Client
 	verifier string
+	timeZone *time.Location
 }
 
 // NewGitLab binds all calls to one configured GitLab origin and application.
@@ -42,8 +43,23 @@ func NewGitLab(config Config, verifier string) (*GitLab, error) {
 	if config.Validate() != nil || strings.TrimSpace(verifier) == "" {
 		return nil, ErrDenied
 	}
+	// GitLab returns a date without a timezone. Default to the earliest
+	// midnight across current civil timezones unless the instance zone is known.
+	timeZone := time.FixedZone("UTC+14", 14*60*60)
+	if config.GitLabTimeZone != "" {
+		// Go treats "Local" as the TokenSmith host's timezone.
+		if config.GitLabTimeZone == "Local" {
+			return nil, ErrDenied
+		}
+		var err error
+		timeZone, err = time.LoadLocation(config.GitLabTimeZone)
+		if err != nil {
+			return nil, ErrDenied
+		}
+	}
 	return &GitLab{
-		config: config,
+		config:   config,
+		timeZone: timeZone,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 			// Never forward OAuth or membership credentials to a redirect target.
@@ -209,14 +225,30 @@ func (g *GitLab) membershipWithExpiry(ctx context.Context, user int64) (int, tim
 	if member.ExpiresOn == nil {
 		return member.Level, time.Time{}, nil
 	}
-	// GitLab expires membership at the beginning of the calendar date in
-	// its configured timezone. The response gives no offset. Use UTC+14,
-	// the earliest midnight across current civil timezones.
-	expiresAt, err := time.ParseInLocation(time.DateOnly, *member.ExpiresOn, time.FixedZone("UTC+14", 14*60*60))
-	if err != nil || expiresAt.Format(time.DateOnly) != *member.ExpiresOn {
+	date, err := time.Parse(time.DateOnly, *member.ExpiresOn)
+	if err != nil || date.IsZero() || date.Format(time.DateOnly) != *member.ExpiresOn {
 		return 0, time.Time{}, ErrDenied
 	}
-	return member.Level, expiresAt, nil
+	return member.Level, membershipDateCutoff(date, g.timeZone), nil
+}
+
+// membershipDateCutoff returns the first instant the GitLab calendar reaches
+// the expiry date, including when a clock change repeats or skips midnight.
+func membershipDateCutoff(date time.Time, zone *time.Location) time.Time {
+	// date represents the calendar fields in UTC. Start before midnight in
+	// any IANA zone, then check each offset in chronological order.
+	for start := date.Add(-24 * time.Hour).In(zone); ; {
+		_, offset := start.Zone()
+		_, end := start.ZoneBounds()
+		cutoff := date.Add(-time.Duration(offset) * time.Second)
+		if cutoff.Before(start) {
+			return start.UTC()
+		}
+		if end.IsZero() || cutoff.Before(end) {
+			return cutoff
+		}
+		start = end
+	}
 }
 
 // Revoke retires a GitLab access token without exposing it in errors.
