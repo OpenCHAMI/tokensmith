@@ -75,19 +75,24 @@ func validateServiceIdentityPolicyBinding(binding *ServiceIdentityPolicyBinding)
 }
 
 func (s *ServiceIdentityPolicyStore) ValidateRefreshBinding(binding *ServiceIdentityPolicyBinding, now time.Time) error {
+	_, err := s.activePolicyForRefreshBinding(binding, now)
+	return err
+}
+
+func (s *ServiceIdentityPolicyStore) activePolicyForRefreshBinding(binding *ServiceIdentityPolicyBinding, now time.Time) (*ServiceIdentityPolicy, error) {
 	if err := validateServiceIdentityPolicyBinding(binding); err != nil {
-		return err
+		return nil, err
 	}
 	policy, err := s.GetActive(binding.Subject, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fingerprint, err := serviceIdentityPolicyFingerprint(policy)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if policy.ID != binding.PolicyID || policy.Revision != binding.Revision || fingerprint != binding.Fingerprint {
-		return ErrServiceIdentityPolicyReplaced
+		return nil, ErrServiceIdentityPolicyReplaced
 	}
-	return nil
+	return policy, nil
 }
