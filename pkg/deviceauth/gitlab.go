@@ -181,23 +181,42 @@ func (g *GitLab) Verify(ctx context.Context, access string, now time.Time) (Iden
 // Membership reads effective project membership, including inherited access.
 // It uses the separate verifier credential, not the user's read_user token.
 func (g *GitLab) Membership(ctx context.Context, user int64) (int, error) {
+	level, expiresAt, err := g.membershipWithExpiry(ctx, user)
+	if err != nil || (!expiresAt.IsZero() && !time.Now().Before(expiresAt)) {
+		return 0, ErrDenied
+	}
+	return level, nil
+}
+
+func (g *GitLab) membershipWithExpiry(ctx context.Context, user int64) (int, time.Time, error) {
 	var member struct {
 		ID              int64           `json:"id"`
 		Level           int             `json:"access_level"`
 		MembershipState json.RawMessage `json:"membership_state"`
+		ExpiresOn       *string         `json:"expires_at"`
 	}
 	status, err := g.call(ctx, "/api/v4/projects/"+strconv.FormatInt(g.config.ProjectID, 10)+"/members/all/"+strconv.FormatInt(user, 10), g.verifier, nil, &member)
 	if err != nil || status != 200 || member.ID != user {
-		return 0, ErrDenied
+		return 0, time.Time{}, ErrDenied
 	}
 	// GitLab Community Edition may omit membership_state.
 	if member.MembershipState != nil {
 		var state string
 		if json.Unmarshal(member.MembershipState, &state) != nil || state != "active" {
-			return 0, ErrDenied
+			return 0, time.Time{}, ErrDenied
 		}
 	}
-	return member.Level, nil
+	if member.ExpiresOn == nil {
+		return member.Level, time.Time{}, nil
+	}
+	// GitLab expires membership at the beginning of the calendar date in
+	// its configured timezone. The response gives no offset. Use UTC+14,
+	// the earliest midnight across current civil timezones.
+	expiresAt, err := time.ParseInLocation(time.DateOnly, *member.ExpiresOn, time.FixedZone("UTC+14", 14*60*60))
+	if err != nil || expiresAt.Format(time.DateOnly) != *member.ExpiresOn {
+		return 0, time.Time{}, ErrDenied
+	}
+	return member.Level, expiresAt, nil
 }
 
 // Revoke retires a GitLab access token without exposing it in errors.

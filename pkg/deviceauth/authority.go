@@ -39,6 +39,12 @@ type Provider interface {
 	Revoke(context.Context, string) error
 }
 
+// expiringMembershipProvider supplies an optional cutoff alongside the effective
+// access level. A zero time means the membership has no known expiry.
+type expiringMembershipProvider interface {
+	membershipWithExpiry(context.Context, int64) (int, time.Time, error)
+}
+
 // Signer issues the cluster token only after the authority has checked identity.
 type Signer interface {
 	Sign(Claims) (string, error)
@@ -65,8 +71,17 @@ type session struct {
 	sessionExpiresAt    time.Time // Absolute session cap, even after GitLab refresh.
 	upstreamExpiresAt   time.Time // Current GitLab access-token expiry.
 	membershipCheckedAt time.Time // Start of the last effective-membership lookup.
+	membershipExpiresAt time.Time // Known effective-membership cutoff, if any.
 	lastIssuedAt        time.Time // Last successful issuance; rejects a backwards clock.
 	role                string
+}
+
+func (s *session) expired(now time.Time) bool {
+	return !now.Before(s.sessionExpiresAt) || s.membershipExpired(now)
+}
+
+func (s *session) membershipExpired(now time.Time) bool {
+	return !s.membershipExpiresAt.IsZero() && !now.Before(s.membershipExpiresAt)
 }
 
 type transaction struct {
@@ -150,12 +165,15 @@ func (a *Authority) cleanup(now time.Time) (events []Audit) {
 		}
 	}
 	for k, s := range a.sessions {
-		if !now.Before(s.sessionExpiresAt) && tryAcquire(s.gate) {
+		if !tryAcquire(s.gate) {
+			continue
+		}
+		if s.expired(now) {
 			delete(a.sessions, k)
 			s.credential = Credential{}
 			events = append(events, a.auditEvent("expired", s, now))
-			release(s.gate)
 		}
+		release(s.gate)
 	}
 	return events
 }
@@ -326,16 +344,32 @@ func (a *Authority) membership(ctx context.Context, s *session, now time.Time) e
 	// Anchor freshness at request start, never response arrival. A slow response
 	// cannot renew the membership budget.
 	if s.membershipCheckedAt.IsZero() || now.Sub(s.membershipCheckedAt) >= time.Duration(a.config.CacheSeconds)*time.Second {
-		level, err := a.provider.Membership(ctx, s.userID)
-		if err != nil {
+		var level int
+		var expiresAt time.Time
+		var err error
+		if provider, ok := a.provider.(expiringMembershipProvider); ok {
+			level, expiresAt, err = provider.membershipWithExpiry(ctx, s.userID)
+		} else {
+			level, err = a.provider.Membership(ctx, s.userID)
+		}
+		if err != nil || (!expiresAt.IsZero() && !now.Before(expiresAt)) {
 			return ErrDenied
 		}
 		r := role(level)
 		if r == "" {
 			return ErrDenied
 		}
+		if !s.membershipExpiresAt.IsZero() {
+			// A lookup that finishes after the known cutoff cannot revive
+			// the session even if the new response gives a later deadline.
+			checkedAt, err := a.clock()
+			if err != nil || s.membershipExpired(checkedAt) {
+				return ErrDenied
+			}
+		}
 		s.role = r
 		s.membershipCheckedAt = now
+		s.membershipExpiresAt = expiresAt
 	}
 	return nil
 }
@@ -360,7 +394,7 @@ func (a *Authority) Renew(ctx context.Context, handle string) (Result, error) {
 		return Result{}, err
 	}
 
-	if !now.Before(s.sessionExpiresAt) {
+	if s.expired(now) {
 		a.deleteSession(key)
 		a.discard(ctx, s)
 		events = append(events, a.auditEvent("expired", s, now))
@@ -382,7 +416,7 @@ func (a *Authority) Renew(ctx context.Context, handle string) (Result, error) {
 		candidate = credential
 	}
 	verificationTime, err := a.clock()
-	if err != nil || !verificationTime.Before(s.sessionExpiresAt) {
+	if err != nil || s.expired(verificationTime) {
 		a.deleteSession(key)
 		_ = a.provider.Revoke(ctx, candidate.Access)
 		a.discard(ctx, s)
@@ -408,6 +442,12 @@ func (a *Authority) Renew(ctx context.Context, handle string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if s.membershipExpired(issuedAt) {
+		a.deleteSession(key)
+		a.discard(ctx, s)
+		events = append(events, a.auditEvent("expired", s, issuedAt))
+		return Result{}, ErrDenied
+	}
 	result, err := a.issue(s, issuedAt)
 	if err != nil {
 		return Result{}, err
@@ -424,6 +464,9 @@ func (a *Authority) issue(s *session, now time.Time) (Result, error) {
 		s.sessionExpiresAt.Add(-skew),
 		s.upstreamExpiresAt.Add(-skew),
 		s.membershipCheckedAt.Add(time.Duration(a.config.CacheSeconds+a.config.TokenSeconds) * time.Second),
+	}
+	if !s.membershipExpiresAt.IsZero() {
+		limits = append(limits, s.membershipExpiresAt.Add(-skew))
 	}
 	for _, limit := range limits {
 		if limit.Before(expiry) {

@@ -26,7 +26,11 @@ The provider answers two separate questions:
 1. Which active GitLab user approved this OAuth application? A `read_user`
    credential checks the application and immutable user ID.
 2. What can that user do in the configured project? A separate, private verifier
-   credential reads `/members/all/ID`, including inherited membership.
+   credential reads `/members/all/ID`, including inherited membership. An omitted
+   or null `expires_at` has no known cutoff. A supplied expiry must be a GitLab
+   calendar date (`YYYY-MM-DD`). The broker uses midnight UTC+14, the earliest
+   midnight across current civil timezones, because the response has no timezone.
+   This can end authority earlier than the GitLab instance's local midnight.
 
 The server configuration selects the HTTPS origin, application and project.
 Requests cannot select those values or their own role. Redirects are refused;
@@ -58,7 +62,10 @@ The session authority implements the login lifecycle:
 
 `tokens.go` signs and verifies the resulting user-session claim contract. Token
 expiry is strict: the reserved clock budget is not added again as expiry leeway.
-Each token expires at the earliest permitted token, upstream or session limit.
+Each token expires at the earliest permitted token, upstream, session or
+known membership limit. The broker reserves configured clock skew before the
+membership cutoff for cluster tokens and stops renewing at that cutoff, including
+when cached membership would otherwise still be fresh.
 Consumers still need issuer-bound keys, bounded clocks and route authorization.
 A signed role is useful only when the consumer enforces it.
 

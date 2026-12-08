@@ -508,3 +508,74 @@ func TestRenewRejectsExpiryRoundedToCurrentSecond(t *testing.T) {
 		t.Fatalf("expected denial without a token: token_present=%t err=%v", next.Access != "", err)
 	}
 }
+
+type expiringTestProvider struct {
+	*fake
+	membershipExpiry time.Time
+}
+
+func (f *expiringTestProvider) membershipWithExpiry(ctx context.Context, userID int64) (int, time.Time, error) {
+	level, err := f.Membership(ctx, userID)
+	return level, f.membershipExpiry, err
+}
+
+func TestMembershipExpiryCapsCachedSession(t *testing.T) {
+	x := setup(t)
+	cutoff := x.now.Add(time.Minute)
+	x.a.provider = &expiringTestProvider{fake: x.f, membershipExpiry: cutoff}
+	result, err := x.login(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := cutoff.Add(-time.Duration(config().SkewSeconds) * time.Second)
+	claims, err := x.k.Verify(result.Access, config(), x.now)
+	if err != nil || claims.ExpiresAt != expiresAt.Unix() || result.Expires != expiresAt.Unix()-x.now.Unix() {
+		t.Fatalf("expected JWT expiry %v with configured skew, got %d, %v", expiresAt, claims.ExpiresAt, err)
+	}
+
+	x.now = expiresAt.Add(-time.Second)
+	next, err := x.a.Renew(ctx, result.Renewal)
+	if err != nil || next.Expires != 1 || x.f.checks != 1 {
+		t.Fatalf("expected one-second JWT from cached membership, got TTL %d, %d checks, %v", next.Expires, x.f.checks, err)
+	}
+	if _, err := x.k.Verify(next.Access, config(), expiresAt); !errors.Is(err, ErrDenied) {
+		t.Fatalf("expected verifier to enforce JWT expiry at %v, got %v", expiresAt, err)
+	}
+
+	x.now = expiresAt
+	if next, err := x.a.Renew(ctx, result.Renewal); !errors.Is(err, ErrDenied) || next.Access != "" {
+		t.Fatalf("renewal at JWT cutoff had token=%t, err=%v", next.Access != "", err)
+	}
+
+	x.now = cutoff
+	if next, err := x.a.Renew(ctx, result.Renewal); !errors.Is(err, ErrDenied) || next.Access != "" || x.f.checks != 1 || x.f.revokes != 1 {
+		t.Fatalf("renewal at membership cutoff had token=%t, err=%v, checks=%d, revokes=%d", next.Access != "", err, x.f.checks, x.f.revokes)
+	}
+}
+
+func TestMembershipExpiryDeniesApprovalAtCutoff(t *testing.T) {
+	x := setup(t)
+	x.a.provider = &expiringTestProvider{fake: x.f, membershipExpiry: x.now.Add(5 * time.Second)}
+	result, err := x.login(t)
+	if !errors.Is(err, ErrDenied) || result.Access != "" || result.Renewal != "" {
+		t.Fatalf("approval at membership cutoff had token=%t, renewal=%t, err=%v", result.Access != "", result.Renewal != "", err)
+	}
+}
+
+func TestMembershipExpiryDuringRecheck(t *testing.T) {
+	x := setup(t)
+	cutoff := x.now.Add(120 * time.Second)
+	provider := &expiringTestProvider{fake: x.f, membershipExpiry: cutoff}
+	x.a.provider = provider
+	result, err := x.login(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	x.now = cutoff.Add(-time.Second)
+	provider.membershipExpiry = cutoff.Add(time.Hour)
+	x.f.advance = func() { x.now = cutoff }
+	if next, err := x.a.Renew(ctx, result.Renewal); !errors.Is(err, ErrDenied) || next.Access != "" || x.f.checks != 2 {
+		t.Fatalf("recheck at membership cutoff had token=%t, err=%v, checks=%d", next.Access != "", err, x.f.checks)
+	}
+}

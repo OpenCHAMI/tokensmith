@@ -318,3 +318,43 @@ func TestConfigBudgetAndFixedAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestGitLabMembershipExpiry(t *testing.T) {
+	for _, tt := range []struct {
+		name, expiry string
+		cutoff       time.Time
+		wantErr      error
+	}{
+		{name: "omitted"},
+		{name: "null", expiry: `,"expires_at":null`},
+		{
+			name:   "GitLab leap day",
+			expiry: `,"expires_at":"2096-02-29"`,
+			cutoff: time.Date(2096, time.February, 28, 10, 0, 0, 0, time.UTC),
+		},
+		{name: "impossible date", expiry: `,"expires_at":"2096-02-30"`, wantErr: ErrDenied},
+		{name: "noncanonical date", expiry: `,"expires_at":"2096-2-9"`, wantErr: ErrDenied},
+		{name: "unexpected timestamp", expiry: `,"expires_at":"2096-02-29T00:00:00Z"`, wantErr: ErrDenied},
+		{name: "wrong type", expiry: `,"expires_at":20960229`, wantErr: ErrDenied},
+		{name: "empty date", expiry: `,"expires_at":""`, wantErr: ErrDenied},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":207,"access_level":30` + tt.expiry + `}`))
+			}))
+			defer server.Close()
+
+			c := config()
+			c.Issuer = server.URL
+			g, err := NewGitLab(c, "verifier-secret")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.client.Transport = server.Client().Transport
+			level, cutoff, err := g.membershipWithExpiry(ctx, 207)
+			if err != tt.wantErr || !cutoff.Equal(tt.cutoff) || (err == nil && level != 30) {
+				t.Fatalf("membership returned (%d, %v, %v), expected cutoff %v and error %v", level, cutoff, err, tt.cutoff, tt.wantErr)
+			}
+		})
+	}
+}
