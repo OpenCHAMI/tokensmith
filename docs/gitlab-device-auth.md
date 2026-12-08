@@ -59,6 +59,9 @@ The session authority implements the login lifecycle:
 3. `Renew` verifies the same user again, refreshes GitLab credentials when needed
    and rechecks membership within the cache budget. It cannot move the deadline.
 4. `Logout` removes renewal state before contacting GitLab to revoke access.
+   Once the session is removed, `POST /device-auth/logout` returns HTTP 200 with
+   `{"status":"logged_out"}` even if GitLab revocation fails. The audit event is
+   `logout` on successful revocation and `logout_revoke_failed` on failure.
 
 `tokens.go` signs and verifies the resulting user-session claim contract. Token
 expiry is strict: the reserved clock budget is not added again as expiry leeway.

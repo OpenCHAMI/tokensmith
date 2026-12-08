@@ -513,6 +513,8 @@ func (a *Authority) issue(s *session, now time.Time) (Result, error) {
 }
 
 // Logout removes renewal authority before attempting upstream revocation.
+// Once the session is removed, Logout returns nil and records a revocation
+// failure in the audit trail.
 // Already-issued cluster tokens expire normally; they are not recallable JWTs.
 func (a *Authority) Logout(ctx context.Context, handle string) error {
 	var events []Audit
@@ -525,10 +527,14 @@ func (a *Authority) Logout(ctx context.Context, handle string) error {
 	defer release(s.gate)
 	a.deleteSession(key)
 
-	err = a.provider.Revoke(ctx, s.credential.Access)
+	access := s.credential.Access
 	s.credential = Credential{}
-	events = append(events, a.auditEvent("logout", s, a.now()))
-	return err
+	event := "logout"
+	if err := a.provider.Revoke(ctx, access); err != nil {
+		event = "logout_revoke_failed"
+	}
+	events = append(events, a.auditEvent(event, s, a.now()))
+	return nil
 }
 
 // Each gate is a channel with capacity one, used as a cancellable lock:
