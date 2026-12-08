@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
+
+	"github.com/openchami/tokensmith/pkg/oidc"
 )
 
 // Mount under /device-auth/. All credentials travel in POST bodies or Authorization,
@@ -55,15 +56,15 @@ func (a *Authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err = a.Poll(r.Context(), body.Transaction)
 	case "/device-auth/renew", "/device-auth/logout":
-		parts := strings.Split(r.Header.Get("Authorization"), " ")
-		if body.Transaction != "" || len(parts) != 2 || parts[0] != "Bearer" || len(parts[1]) != 43 {
+		handle, ok := oidc.ParseBearerToken(r.Header.Get("Authorization"))
+		if body.Transaction != "" || !ok || len(handle) != 43 {
 			fail(401)
 			return
 		}
 		if r.URL.Path == "/device-auth/renew" {
-			result, err = a.Renew(r.Context(), parts[1])
+			result, err = a.Renew(r.Context(), handle)
 		} else {
-			err = a.Logout(r.Context(), parts[1])
+			err = a.Logout(r.Context(), handle)
 			result = map[string]string{"status": "logged_out"}
 		}
 	default:

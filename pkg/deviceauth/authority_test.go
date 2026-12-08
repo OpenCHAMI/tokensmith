@@ -6,6 +6,8 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -371,6 +373,43 @@ func TestDeviceLifecycleAndStrictHTTP(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatalf("spoofed body accepted: %s", body)
 		}
+	}
+}
+
+func TestBrokerBearerAuthorization(t *testing.T) {
+	for _, endpoint := range []string{"renew", "logout"} {
+		t.Run(endpoint, func(t *testing.T) {
+			x := setup(t)
+			for _, test := range []struct {
+				name   string
+				format string
+				body   string
+				want   int
+			}{
+				{"canonical scheme", "Bearer %s", "{}", http.StatusOK},
+				{"lowercase scheme", "bearer %s", "{}", http.StatusOK},
+				{"mixed case scheme", "bEaReR %s", "{}", http.StatusOK},
+				{"multiple spaces", "Bearer  %s", "{}", http.StatusOK},
+				{"wrong scheme", "Basic %s", "{}", http.StatusUnauthorized},
+				{"overlong handle", "Bearer %sx", "{}", http.StatusUnauthorized},
+				{"unexpected transaction", "Bearer %s", `{"transaction":"other"}`, http.StatusUnauthorized},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					session, err := x.login(t)
+					if err != nil {
+						t.Fatal(err)
+					}
+					req := httptest.NewRequest(http.MethodPost, "/device-auth/"+endpoint, strings.NewReader(test.body))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Authorization", fmt.Sprintf(test.format, session.Renewal))
+					response := httptest.NewRecorder()
+					x.a.ServeHTTP(response, req)
+					if response.Code != test.want {
+						t.Errorf("status = %d, want %d", response.Code, test.want)
+					}
+				})
+			}
+		})
 	}
 }
 
