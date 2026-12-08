@@ -21,6 +21,8 @@ var (
 	ErrExpired  = errors.New("device authorization expired")
 )
 
+const deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
+
 // Config is trusted server configuration, never supplied by the login caller.
 // VerificationURI pins the browser destination independently of token endpoints.
 // ClientSecret, when required, belongs in private provisioning, not public config.
@@ -157,7 +159,11 @@ func (c *Client) grant(ctx context.Context, form url.Values) (Token, error) {
 	}
 	var token Token
 	status, err := c.post(ctx, c.config.TokenEndpoint, form, &token)
-	if err != nil || (status != http.StatusOK && status != http.StatusBadRequest) {
+	if err != nil {
+		return Token{}, ErrProtocol
+	}
+	if status != http.StatusOK && status != http.StatusBadRequest &&
+		(form.Get("grant_type") != deviceCodeGrantType || !googlePollErrorStatus(status, token.Error)) {
 		return Token{}, ErrProtocol
 	}
 	if token.Error != "" {
@@ -181,6 +187,21 @@ func (c *Client) grant(ctx context.Context, form url.Values) (Token, error) {
 	return token, nil
 }
 
+// Google's device flow guide lists 403 for slow_down, while its token endpoint
+// reference lists 429.
+func googlePollErrorStatus(status int, code string) bool {
+	switch status {
+	case http.StatusPreconditionRequired:
+		return code == "authorization_pending"
+	case http.StatusForbidden:
+		return code == "access_denied" || code == "slow_down"
+	case http.StatusTooManyRequests:
+		return code == "slow_down"
+	default:
+		return false
+	}
+}
+
 // Poll performs one request. The caller owns the transaction deadline and must
 // wait at least Device.Interval seconds, adding five seconds after slow_down.
 func (c *Client) Poll(ctx context.Context, code string) (Token, error) {
@@ -188,7 +209,7 @@ func (c *Client) Poll(ctx context.Context, code string) (Token, error) {
 		return Token{}, ErrProtocol
 	}
 	return c.grant(ctx, url.Values{
-		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
+		"grant_type":  {deviceCodeGrantType},
 		"device_code": {code},
 	})
 }

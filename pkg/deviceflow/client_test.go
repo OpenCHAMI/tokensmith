@@ -24,12 +24,12 @@ func TestProviderGrantContracts(t *testing.T) {
 		deviceEndpoint, tokenEndpoint, approvalURI string
 		deviceLifetime                             int
 		googleAlias, noRefresh                     bool
-		errorStatus                                int
+		pendingStatus, slowDownStatus              int
 	}{
-		{"gitlab", GitLab("https://gitlab.example", "application"), "https://gitlab.example/oauth/authorize_device", "https://gitlab.example/oauth/token", "https://gitlab.example/oauth/device", 300, false, false, 400},
-		{"github", GitHub("application", "read:user"), "https://github.com/login/device/code", "https://github.com/login/oauth/access_token", "https://github.com/login/device", 900, false, true, 200},
-		{"entra", entra, "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/devicecode", "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token", "https://microsoft.com/devicelogin", 900, false, false, 400},
-		{"google", Google("application", "openid profile"), "https://oauth2.googleapis.com/device/code", "https://oauth2.googleapis.com/token", "https://www.google.com/device", 1800, true, false, 400},
+		{"gitlab", GitLab("https://gitlab.example", "application"), "https://gitlab.example/oauth/authorize_device", "https://gitlab.example/oauth/token", "https://gitlab.example/oauth/device", 300, false, false, http.StatusBadRequest, http.StatusBadRequest},
+		{"github", GitHub("application", "read:user"), "https://github.com/login/device/code", "https://github.com/login/oauth/access_token", "https://github.com/login/device", 900, false, true, http.StatusOK, http.StatusOK},
+		{"entra", entra, "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/devicecode", "https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token", "https://microsoft.com/devicelogin", 900, false, false, http.StatusBadRequest, http.StatusBadRequest},
+		{"google", Google("application", "openid profile"), "https://oauth2.googleapis.com/device/code", "https://oauth2.googleapis.com/token", "https://www.google.com/device", 1800, true, false, http.StatusPreconditionRequired, http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,6 +38,14 @@ func TestProviderGrantContracts(t *testing.T) {
 			}
 			deviceURL, _ := url.Parse(tc.deviceEndpoint)
 			tokenURL, _ := url.Parse(tc.tokenEndpoint)
+			type pollResponse struct {
+				status int
+				code   string
+			}
+			pollErrors := []pollResponse{{tc.pendingStatus, "authorization_pending"}, {tc.slowDownStatus, "slow_down"}}
+			if tc.name == "google" {
+				pollErrors = append(pollErrors, pollResponse{http.StatusTooManyRequests, "slow_down"})
+			}
 			polls, refreshes := 0, 0
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get("Accept") != "application/json" {
@@ -77,14 +85,11 @@ func TestProviderGrantContracts(t *testing.T) {
 					if r.PostForm.Get("grant_type") != "urn:ietf:params:oauth:grant-type:device_code" || r.PostForm.Get("device_code") != "private-code" {
 						t.Error("wrong device grant")
 					}
-					polls++
-					if polls <= 2 {
-						w.WriteHeader(tc.errorStatus)
-						code := "authorization_pending"
-						if polls == 2 {
-							code = "slow_down"
-						}
-						_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+					if polls < len(pollErrors) {
+						response := pollErrors[polls]
+						polls++
+						w.WriteHeader(response.status)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": response.code})
 						return
 					}
 					result := Token{Access: "access-one", Refresh: "refresh-one", Type: "bearer", Expires: 3600, Scope: tc.profile.Scope}
@@ -117,10 +122,10 @@ func TestProviderGrantContracts(t *testing.T) {
 			if err != nil || device.URI != tc.approvalURI || device.Expires != int64(tc.deviceLifetime) {
 				t.Fatalf("invalid device prompt: %v", err)
 			}
-			for _, expected := range []string{"authorization_pending", "slow_down"} {
+			for _, response := range pollErrors {
 				token, err := client.Poll(context.Background(), device.Code)
-				if err != nil || token.Error != expected {
-					t.Fatalf("expected %s, got %v", expected, err)
+				if err != nil || token != (Token{Error: response.code}) {
+					t.Fatalf("expected poll status %q, got %q and error %v", response.code, token.Error, err)
 				}
 			}
 			token, err := client.Poll(context.Background(), device.Code)
@@ -151,16 +156,24 @@ func TestGrantErrorsAndResponseBounds(t *testing.T) {
 		expected   error
 	}{
 		{"denied", `{"error":"access_denied"}`, 400, ErrDenied},
+		{"google denied", `{"error":"access_denied"}`, http.StatusForbidden, ErrDenied},
 		{"entra declined", `{"error":"authorization_declined"}`, 400, ErrDenied},
 		{"expired", `{"error":"expired_token"}`, 400, ErrExpired},
 		{"invalid device", `{"error":"bad_verification_code"}`, 400, ErrProtocol},
 		{"outage", `{"error":"private-server-detail"}`, 503, ErrProtocol},
+		{"outage with poll status", `{"error":"authorization_pending"}`, http.StatusServiceUnavailable, ErrProtocol},
+		{"unexpected pending status", `{"error":"authorization_pending"}`, http.StatusForbidden, ErrProtocol},
+		{"unexpected slow down status", `{"error":"slow_down"}`, http.StatusPreconditionRequired, ErrProtocol},
+		{"unexpected denial status", `{"error":"access_denied"}`, http.StatusTooManyRequests, ErrProtocol},
 		{"malformed", `{`, 200, ErrProtocol},
 		{"two documents", `{} {}`, 200, ErrProtocol},
 		{"oversized", strings.Repeat(" ", 65537), 200, ErrProtocol},
 		{"missing access", `{"token_type":"Bearer"}`, 200, ErrProtocol},
 		{"wrong token type", `{"access_token":"secret","token_type":"Basic"}`, 200, ErrProtocol},
+		{"credential with non-OK success status", `{"access_token":"secret","token_type":"Bearer"}`, http.StatusCreated, ErrProtocol},
+		{"credential with poll status", `{"access_token":"secret","token_type":"Bearer"}`, http.StatusPreconditionRequired, ErrProtocol},
 		{"error with credential", `{"error":"slow_down","access_token":"secret"}`, 400, ErrProtocol},
+		{"google poll error with credential", `{"error":"slow_down","access_token":"secret"}`, http.StatusTooManyRequests, ErrProtocol},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
