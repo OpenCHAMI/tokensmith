@@ -227,7 +227,7 @@ func TestGitLabDeviceRefreshRevokeWire(t *testing.T) {
 						c.Scope = "read_api"
 					}
 					if mode == "id-token" {
-						c.Access = ""
+						c.IDToken = "test-id-token"
 					}
 					_ = json.NewEncoder(w).Encode(c)
 				case "/oauth/revoke":
@@ -263,6 +263,15 @@ func TestGitLabDeviceRefreshRevokeWire(t *testing.T) {
 			if mode == "pending" || mode == "slow_down" {
 				if err != nil || credential.Error == "" {
 					t.Fatal("retryable protocol error discarded")
+				}
+				return
+			}
+			if mode == "id-token" {
+				if err != ErrDenied || credential != (Credential{}) {
+					t.Fatal("expected sanitized denial and empty credential for grant containing an ID token")
+				}
+				if !seenRevoke {
+					t.Fatal("access token from rejected grant was not revoked")
 				}
 				return
 			}
