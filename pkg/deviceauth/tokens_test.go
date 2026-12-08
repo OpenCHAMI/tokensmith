@@ -5,6 +5,8 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -230,15 +232,26 @@ func TestLargeIdentityClaimsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestKeyRingRejectsMissingModulus(t *testing.T) {
+func TestKeyRingRejectsInvalidPrivateKey(t *testing.T) {
 	x := newTokenFixture(t)
 	raw := x.sign(t)
+	valid := x.k.private
+	keys := x.k.JWKS(x.now)
+	missingExponent := *valid
+	missingExponent.D = nil
+	missingFactor := *valid
+	missingFactor.Primes = []*big.Int{valid.Primes[0], nil}
+	invalidExponent := *valid
+	invalidExponent.D = big.NewInt(1)
 	for _, tc := range []struct {
 		name string
 		key  *rsa.PrivateKey
 	}{
 		{"nil private key", nil},
 		{"missing modulus", &rsa.PrivateKey{}},
+		{"missing private exponent", &missingExponent},
+		{"missing prime factor", &missingFactor},
+		{"invalid private exponent", &invalidExponent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := NewKeyRing("invalid", tc.key); !errors.Is(err, ErrDenied) {
@@ -250,6 +263,12 @@ func TestKeyRingRejectsMissingModulus(t *testing.T) {
 		})
 	}
 	if _, err := x.k.Verify(raw, config(), x.now); err != nil {
-		t.Fatalf("rejected rotation changed the active key: %v", err)
+		t.Fatalf("previous token failed verification after rejected rotation: %v", err)
+	}
+	if _, err := x.k.Verify(x.sign(t), config(), x.now); err != nil {
+		t.Fatalf("new token failed verification after rejected rotation: %v", err)
+	}
+	if !reflect.DeepEqual(x.k.JWKS(x.now.Add(210*time.Second)), keys) {
+		t.Fatal("rejected rotation changed the published signing key")
 	}
 }

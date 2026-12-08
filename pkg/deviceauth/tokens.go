@@ -62,10 +62,11 @@ type KeyRing struct {
 	public  map[string]publicKey
 }
 
-// NewKeyRing requires a named RSA signing key of at least 2048 bits.
+// NewKeyRing requires a named, valid RSA signing key of at least 2048 bits.
 func NewKeyRing(kid string, key *rsa.PrivateKey) (*KeyRing, error) {
-	if kid == "" || key == nil || key.N == nil || key.N.BitLen() < 2048 {
-		return nil, ErrDenied
+	key, err := prepareSigningKey(kid, key)
+	if err != nil {
+		return nil, err
 	}
 	return &KeyRing{
 		active:  kid,
@@ -78,8 +79,9 @@ func NewKeyRing(kid string, key *rsa.PrivateKey) (*KeyRing, error) {
 
 // Rotate signs with the new key and retains old public keys for 210 seconds.
 func (k *KeyRing) Rotate(kid string, key *rsa.PrivateKey, now time.Time) error {
-	if kid == "" || key == nil || key.N == nil || key.N.BitLen() < 2048 {
-		return ErrDenied
+	key, err := prepareSigningKey(kid, key)
+	if err != nil {
+		return err
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -98,6 +100,49 @@ func (k *KeyRing) Rotate(kid string, key *rsa.PrivateKey, now time.Time) error {
 	k.private = key
 	k.public[kid] = publicKey{key: &key.PublicKey}
 	return nil
+}
+
+func prepareSigningKey(kid string, key *rsa.PrivateKey) (*rsa.PrivateKey, error) {
+	if kid == "" || key == nil || key.N == nil || key.N.Sign() <= 0 || key.N.BitLen() < 2048 ||
+		key.D == nil || key.D.Sign() <= 0 || len(key.Primes) < 2 {
+		return nil, ErrDenied
+	}
+	// Copy the key material so validation and signing use the same values.
+	// Rebuild the precomputed values from that material.
+	signingKey := &rsa.PrivateKey{
+		PublicKey: rsa.PublicKey{N: new(big.Int).Set(key.N), E: key.E},
+		D:         new(big.Int).Set(key.D),
+		Primes:    make([]*big.Int, len(key.Primes)),
+	}
+	one := big.NewInt(1)
+	for i, prime := range key.Primes {
+		if prime == nil || prime.Cmp(one) <= 0 {
+			return nil, ErrDenied
+		}
+		signingKey.Primes[i] = new(big.Int).Set(prime)
+	}
+	if err := signingKey.Validate(); err != nil {
+		return nil, ErrDenied
+	}
+	// Go's multi-prime RSA validation omits consistency checks between the
+	// modulus, factors, and exponents.
+	if len(signingKey.Primes) > 2 {
+		product := big.NewInt(1)
+		de := new(big.Int).Mul(signingKey.D, big.NewInt(int64(signingKey.E)))
+		var factorMinusOne, remainder big.Int
+		for _, prime := range signingKey.Primes {
+			product.Mul(product, prime)
+			factorMinusOne.Sub(prime, one)
+			if remainder.Mod(de, &factorMinusOne).Cmp(one) != 0 {
+				return nil, ErrDenied
+			}
+		}
+		if product.Cmp(signingKey.N) != 0 {
+			return nil, ErrDenied
+		}
+	}
+	signingKey.Precompute()
+	return signingKey, nil
 }
 
 // Sign issues a PS256 JWT; the authority supplies the verified claim values.
