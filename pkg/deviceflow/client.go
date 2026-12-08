@@ -153,6 +153,7 @@ func (c *Client) Start(ctx context.Context) (Device, error) {
 }
 
 func (c *Client) grant(ctx context.Context, form url.Values) (Token, error) {
+	polling := form.Get("grant_type") == deviceCodeGrantType
 	form.Set("client_id", c.config.ClientID)
 	if c.config.ClientSecret != "" {
 		form.Set("client_secret", c.config.ClientSecret)
@@ -163,7 +164,7 @@ func (c *Client) grant(ctx context.Context, form url.Values) (Token, error) {
 		return Token{}, ErrProtocol
 	}
 	if status != http.StatusOK && status != http.StatusBadRequest &&
-		(form.Get("grant_type") != deviceCodeGrantType || !googlePollErrorStatus(status, token.Error)) {
+		(!polling || !googlePollErrorStatus(status, token.Error)) {
 		return Token{}, ErrProtocol
 	}
 	if token.Error != "" {
@@ -172,6 +173,9 @@ func (c *Client) grant(ctx context.Context, form url.Values) (Token, error) {
 		}
 		switch token.Error {
 		case "authorization_pending", "slow_down":
+			if !polling {
+				return Token{}, ErrProtocol
+			}
 			return Token{Error: token.Error}, nil
 		case "access_denied", "authorization_declined":
 			return Token{}, ErrDenied

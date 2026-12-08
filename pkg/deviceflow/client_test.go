@@ -195,6 +195,36 @@ func TestGrantErrorsAndResponseBounds(t *testing.T) {
 	}
 }
 
+func TestRefreshRejectsPollingErrors(t *testing.T) {
+	for _, code := range []string{"authorization_pending", "slow_down"} {
+		for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+			t.Run(code+"/"+http.StatusText(status), func(t *testing.T) {
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(status)
+					_ = json.NewEncoder(w).Encode(map[string]string{
+						"error":             code,
+						"error_description": "private upstream detail",
+					})
+				}))
+				defer server.Close()
+				client, err := NewWithTransport(Config{
+					ClientID:        "application",
+					DeviceEndpoint:  server.URL,
+					TokenEndpoint:   server.URL,
+					VerificationURI: "https://approval.example/device",
+				}, server.Client().Transport)
+				if err != nil {
+					t.Fatal(err)
+				}
+				token, err := client.Refresh(context.Background(), "private-refresh-token")
+				if token != (Token{}) || err != ErrProtocol {
+					t.Errorf("refresh token result = %#v, error = %v; want an empty token and ErrProtocol", token, err)
+				}
+			})
+		}
+	}
+}
+
 func TestNoRedirectsCancellationAndTLSVerification(t *testing.T) {
 	leaks := 0
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaks++; w.WriteHeader(200) }))
