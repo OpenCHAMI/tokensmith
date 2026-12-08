@@ -164,6 +164,42 @@ Apply this chain to protected consumer resources, not the broker's public
 approval-start/poll endpoints. Route registration and allowed actions remain
 service-owned.
 
+### Composing permissions in a consumer service
+
+Device login and renewal each sign exactly one `role` string in the JWT. Its
+value is `admin`, `operator` or `viewer`. `deviceauth.VerifyPrincipal` accepts
+those three names and puts the verified role in a one-element
+`authz.Principal.Roles` slice. Other authentication integrations can supply
+multiple roles to the generic authorizer, which evaluates each role against
+Casbin policy.
+
+Compose deployment-specific permissions in the consumer service's Casbin
+policy. For example, a service using an RBAC model with a `g(r.sub, p.sub)`
+matcher can grant every mapped `operator` the permissions of two local roles
+by adding these lines to its `policy.csv`.
+
+```csv
+p, role:inventory-reader, /inventory, read
+p, role:node-maintainer, /nodes, write
+```
+
+Bind the JWT role to both local roles in `grouping.csv`.
+
+```csv
+g, role:operator, role:inventory-reader
+g, role:operator, role:node-maintainer
+```
+
+Use objects and actions from the service's route mapper. Load both files at
+service startup with `engine.Builder.WithPolicyPath` and `WithGroupingPath`.
+See the [Casbin-first guide](casbin-first-guide.md) for service wiring.
+These groupings apply to every principal with the `operator` role in that
+service. The JWT continues to carry `operator`.
+
+Signing independently named roles or multiple assignments would require a
+versioned token contract and coordinated changes to the broker, verifier and
+verified principal mapping.
+
 ## Opt-in TokenSmith integration
 
 Enable device-authorization endpoints with the `device_auth` section in

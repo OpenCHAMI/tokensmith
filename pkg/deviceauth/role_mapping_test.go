@@ -119,9 +119,14 @@ func TestGitLabMappingSnapshotAndRenewal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims, err = x.k.Verify(renewed.Access, config(), x.now)
-	if err != nil || claims.Role != "viewer" {
-		t.Fatal("renewal did not apply the configured demotion")
+	principal, err := VerifyPrincipal(renewed.Access, config(), x.now, func(kid string) (*rsa.PublicKey, error) {
+		if kid != x.k.active {
+			return nil, ErrDenied
+		}
+		return &x.k.private.PublicKey, nil
+	})
+	if err != nil || len(principal.Roles) != 1 || principal.Roles[0] != "viewer" {
+		t.Fatalf("renewal did not apply the configured demotion: principal=%#v err=%v", principal, err)
 	}
 	x.f.level = 20
 	x.now = x.now.Add(90 * time.Second)
