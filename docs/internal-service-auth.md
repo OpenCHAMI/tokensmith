@@ -289,13 +289,13 @@ Important implementation note:
 - `GetToken`, `ForceRefresh`, and `RefreshTokenIfNeeded` share one operation-owned bounded context when a lifecycle request is needed. Concurrent callers wait on the same success or failure, and each caller only cancels its own wait.
 - Completion is atomic. The client either publishes one new token state or leaves the previous state untouched on failure.
 - Refresh rotation does not extend the absolute refresh-family deadline. `refresh_expires_in` is the remaining family lifetime at the moment the server replies.
-- A refresh family is bound to the exact service identity policy instance that minted it. Revocation, expiry, or replacement only blocks later refreshes after the new state is durably visible, and requests already past validation may still finish.
+- A refresh family is bound to the exact service identity policy instance that minted it. Access tokens issued on refresh expire no later than that policy. Revocation, expiry, or replacement blocks later refreshes after the new state is durably visible, and requests already past validation may still finish.
 - When the access token needs renewal, a still-valid refresh family uses `POST /oauth/token` with the refresh grant. A refresh replay revokes the family and the current refresh generation, but it does not revoke an already-issued access JWT.
 - Access-token revocation remains separate and is handled through `/oauth/revoke` by `jti`.
 - If the cached refresh family is already locally expired and valid mTLS material is configured, the client attempts one HTTPS `POST /service-identity/session` replacement.
 - If `POST /oauth/token` returns a complete, non-truncated HTTP `400 invalid_grant` and valid mTLS material is configured, the client attempts one HTTPS `POST /service-identity/session` replacement.
 - Transient network failures and 5xx responses do not trigger replacement.
-- If that replacement fails and the family remains expired, the current auto-refresh loop stops. A later explicit lifecycle call can retry after the underlying cause is fixed.
+- If mTLS replacement fails with a transport error, timeout, rate limit, or 5xx response, auto-refresh retries on the next configured interval. A permanent failure such as a policy denial stops the loop while the family is expired. A later explicit lifecycle call can retry after the underlying cause is fixed.
 
 ### `ServiceClientStats`
 

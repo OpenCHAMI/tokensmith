@@ -98,7 +98,7 @@ For stable TokenSmith log fields, event names, failure categories, and redaction
 2. Verify the URL scheme is HTTPS.
 3. Check for `invalid service identity client certificate configuration` in the error chain.
 4. Confirm the server response was `400 invalid_grant`, not a transient or 5xx failure.
-5. If the terminal mTLS replacement fails and the family remains expired, the current auto-refresh loop stops. Fix the certs or policy, then retry with a new lifecycle call.
+5. Auto-refresh retries transient mTLS replacement failures on its next interval. A permanent failure such as a policy denial stops the loop while the family is expired. Fix the certificate or policy, then retry with a new lifecycle call.
 
 **Resolution**:
 
