@@ -413,6 +413,41 @@ func TestBrokerBearerAuthorization(t *testing.T) {
 	}
 }
 
+func TestBrokerAuthorizationFieldCount(t *testing.T) {
+	bearer := "Bearer " + strings.Repeat("a", 43)
+	for _, test := range []struct {
+		name          string
+		endpoint      string
+		body          string
+		authorization []string
+		want          int
+	}{
+		{"empty start field", "start", "{}", []string{""}, http.StatusBadRequest},
+		{"duplicate start fields", "start", "{}", []string{"", ""}, http.StatusBadRequest},
+		{"empty poll field", "poll", `{"transaction":"test"}`, []string{""}, http.StatusBadRequest},
+		{"duplicate poll fields", "poll", `{"transaction":"test"}`, []string{"", ""}, http.StatusBadRequest},
+		{"missing renew field", "renew", "{}", nil, http.StatusUnauthorized},
+		{"duplicate renew fields", "renew", "{}", []string{bearer, bearer}, http.StatusUnauthorized},
+		{"missing logout field", "logout", "{}", nil, http.StatusUnauthorized},
+		{"duplicate logout fields", "logout", "{}", []string{bearer, bearer}, http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/device-auth/"+test.endpoint, strings.NewReader(test.body))
+			req.Header.Set("Content-Type", "application/json")
+			for _, value := range test.authorization {
+				req.Header.Add("Authorization", value)
+			}
+			response := httptest.NewRecorder()
+			// Field validation must finish before any device or session operation.
+			var authority *Authority
+			authority.ServeHTTP(response, req)
+			if response.Code != test.want {
+				t.Errorf("status = %d, want %d", response.Code, test.want)
+			}
+		})
+	}
+}
+
 // IDs must remain exact through signing and typed parsing, even above float64's
 // integer precision. Small IDs would hide the old MapClaims round-trip loss.
 func TestSessionPreservesLargeIdentityClaims(t *testing.T) {

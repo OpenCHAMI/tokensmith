@@ -40,24 +40,29 @@ func (a *Authority) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(400)
 		return
 	}
+	authorization := r.Header.Values("Authorization")
 	var result any
 	var err error
 	switch r.URL.Path {
 	case "/device-auth/start":
-		if body.Transaction != "" || r.Header.Get("Authorization") != "" {
+		if body.Transaction != "" || len(authorization) != 0 {
 			fail(400)
 			return
 		}
 		result, err = a.Start(r.Context())
 	case "/device-auth/poll":
-		if body.Transaction == "" || r.Header.Get("Authorization") != "" {
+		if body.Transaction == "" || len(authorization) != 0 {
 			fail(400)
 			return
 		}
 		result, err = a.Poll(r.Context(), body.Transaction)
 	case "/device-auth/renew", "/device-auth/logout":
-		handle, ok := oidc.ParseBearerToken(r.Header.Get("Authorization"))
-		if body.Transaction != "" || !ok || len(handle) != 43 {
+		if body.Transaction != "" || len(authorization) != 1 {
+			fail(401)
+			return
+		}
+		handle, ok := oidc.ParseBearerToken(authorization[0])
+		if !ok || len(handle) != 43 {
 			fail(401)
 			return
 		}
