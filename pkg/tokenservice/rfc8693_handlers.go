@@ -103,6 +103,11 @@ func (s *TokenService) handleBootstrapTokenExchange(w http.ResponseWriter, _ *ht
 	tokenHash := HashBootstrapToken(req.SubjectToken)
 	policy, err := s.bootstrapTokenStore.GetPolicy(tokenHash)
 	if err != nil {
+		if !bootstrapCredentialDenial(err) {
+			log.Error().Str("component", "tokenservice").Str("handler", "oauth_token").Msg("Bootstrap policy lookup failed")
+			s.writeOAuthError(w, http.StatusInternalServerError, "server_error", "An internal server error occurred")
+			return
+		}
 		s.recordUnknownBootstrapAttempt(clientIP)
 		s.writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "The provided token is invalid or has already been used")
 		return
@@ -118,6 +123,11 @@ func (s *TokenService) handleBootstrapTokenExchange(w http.ResponseWriter, _ *ht
 		if committedWriteWarning(err) && policy != nil {
 			log.Warn().Err(err).Str("component", "tokenservice").Str("handler", "oauth_token").Msg("Bootstrap consumption committed with durability warning")
 		} else {
+			if !bootstrapCredentialDenial(err) {
+				log.Error().Str("component", "tokenservice").Str("handler", "oauth_token").Msg("Bootstrap policy consumption failed")
+				s.writeOAuthError(w, http.StatusInternalServerError, "server_error", "An internal server error occurred")
+				return
+			}
 			if errors.Is(err, ErrBootstrapTokenConsumed) {
 				s.recordBootstrapReplayAttempt(tokenHash, clientIP)
 				AuditLogAuthenticationFailed(policy.Subject, "bootstrap_token_consumed", clientIP)

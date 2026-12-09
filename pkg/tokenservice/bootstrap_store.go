@@ -3,6 +3,7 @@ package tokenservice
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 )
 
 var (
+	ErrBootstrapTokenNotFound = errors.New("bootstrap token policy not found")
 	ErrBootstrapTokenConsumed = errors.New("bootstrap token consumed")
 	ErrBootstrapTokenExpired  = errors.New("bootstrap token expired")
 )
@@ -123,7 +125,7 @@ func (s *BootstrapTokenStore) ConsumePolicy(tokenHash, clientIP string, now time
 	}
 	policy := s.policies[tokenHash]
 	if policy == nil {
-		return nil, fmt.Errorf("bootstrap token policy not found")
+		return nil, ErrBootstrapTokenNotFound
 	}
 	if !now.Before(policy.ExpiresAt) {
 		return cloneBootstrapPolicy(policy), ErrBootstrapTokenExpired
@@ -173,7 +175,10 @@ func (s *BootstrapTokenStore) load() error {
 func (s *BootstrapTokenStore) loadOne(hash string) (*BootstrapTokenPolicy, error) {
 	data, err := s.root.ReadRecord(hash + ".json")
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap token policy not found: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrBootstrapTokenNotFound
+		}
+		return nil, fmt.Errorf("read bootstrap token policy: %w", err)
 	}
 	policy, err := decodeBootstrapPolicy(data)
 	if err != nil {
