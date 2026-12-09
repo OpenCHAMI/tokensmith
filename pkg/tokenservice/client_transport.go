@@ -86,10 +86,10 @@ func (c *ServiceClient) clientWithMutualTLS(certPath, keyPath string) (*http.Cli
 
 func cloneTransport(roundTripper http.RoundTripper) (*http.Transport, error) {
 	if roundTripper == nil {
-		return http.DefaultTransport.(*http.Transport).Clone(), nil
+		roundTripper = http.DefaultTransport
 	}
 	transport, ok := roundTripper.(*http.Transport)
-	if !ok {
+	if !ok || transport == nil {
 		return nil, fmt.Errorf("%w: custom transport must be *http.Transport", ErrTLSClientMaterial)
 	}
 	return transport.Clone(), nil
