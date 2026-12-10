@@ -78,7 +78,7 @@ func (c *ServiceClient) StartAutoRefresh(ctx context.Context) {
 	}
 }
 
-// GetToken ensures that a valid service token is available.
+// GetToken acquires or rotates a service token, even while the current token is fresh.
 func (c *ServiceClient) GetToken(ctx context.Context) error {
 	if err := c.validateConfig(); err != nil {
 		return c.recordGetTokenFailure(err)
@@ -86,7 +86,7 @@ func (c *ServiceClient) GetToken(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return c.recordGetTokenFailure(err)
 	}
-	return c.runConditionalTokenLifecycle(ctx)
+	return c.runTokenLifecycle(ctx)
 }
 
 // ForceRefresh acquires or rotates a token even while the current token is fresh.

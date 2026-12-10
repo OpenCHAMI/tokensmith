@@ -98,7 +98,7 @@ func TestServiceClientForceRefresh_ReturnsTerminalExpiryWithoutServiceIdentity(t
 	assert.Equal(t, int32(0), requests.Load())
 }
 
-func TestServiceClientGetToken_UsesFreshAccessTokenAfterRefreshFamilyExpiry(t *testing.T) {
+func TestServiceClientRefreshTokenIfNeeded_UsesFreshAccessTokenAfterRefreshFamilyExpiry(t *testing.T) {
 	// Given: a fresh access token backed by a terminally expired refresh family.
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +113,7 @@ func TestServiceClientGetToken_UsesFreshAccessTokenAfterRefreshFamilyExpiry(t *t
 	client.mu.Unlock()
 
 	// When: the caller ensures a token is available.
-	err := client.GetToken(context.Background())
+	err := client.RefreshTokenIfNeeded(context.Background())
 
 	// Then: the fresh token is retained without a rotation.
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestServiceClientGetToken_AlreadyCanceledWithFreeGateMakesNoRequest(t *test
 	cancel()
 
 	// When: an already-canceled caller attempts token acquisition.
-	err := client.ForceRefresh(ctx)
+	err := client.GetToken(ctx)
 
 	// Then: cancellation is returned before any request is selected.
 	require.ErrorIs(t, err, context.Canceled)
@@ -154,7 +154,7 @@ func TestServiceClientGetToken_RejectsPlaintextServiceIdentitySession(t *testing
 	client := newTerminallyExpiredServiceClient(t, server.URL, certPath, keyPath)
 
 	// When: terminal expiry attempts service identity reauthentication.
-	err := client.ForceRefresh(context.Background())
+	err := client.GetToken(context.Background())
 
 	// Then: plaintext service identity is rejected before a request is made.
 	require.Error(t, err)

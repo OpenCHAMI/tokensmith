@@ -82,7 +82,7 @@ func TestServiceClientGetToken_ForcesRotationWhenTokenIsFresh(t *testing.T) {
 	require.NoError(t, client.Initialize(context.Background()))
 
 	// When: the public GetToken API is invoked.
-	require.NoError(t, client.ForceRefresh(context.Background()))
+	require.NoError(t, client.GetToken(context.Background()))
 
 	// Then: it performs one explicit rotation rather than returning the cached token.
 	assert.Equal(t, int32(2), calls.Load())
