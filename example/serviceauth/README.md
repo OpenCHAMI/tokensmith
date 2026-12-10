@@ -114,8 +114,8 @@ Current behavior:
 
 - initial exchange uses RFC 8693 form data at `POST /oauth/token`
 - refresh uses `grant_type=refresh_token` at `POST /oauth/token`
-- `GetToken` and `RefreshTokenIfNeeded` retain a fresh cached token without a
-  network request; `ForceRefresh` is the explicit API for forced rotation
+- `GetToken` and `ForceRefresh` explicitly acquire or rotate even while the token
+  is fresh; `RefreshTokenIfNeeded` retains a fresh token without a network request
 - the client stores the current access token, refresh token, and expiry timestamps in memory
 - `CallTargetService()` refreshes first if the token is near expiry
 - the client is configured with a bootstrap token only, not `WithServiceIdentityCertKey(...)`

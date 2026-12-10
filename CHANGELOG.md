@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - ServiceClient can replace terminally expired refresh-token families via HTTPS mTLS, coalesces lifecycle calls, and never replays consumed bootstrap tokens.
-- Restored `ServiceClient.GetToken` fresh-token behavior: it returns without rotating while the cached access token is valid; forced rotation now uses `ForceRefresh`.
+- Restored `ServiceClient.GetToken` acquisition/rotation behavior even while the cached access token is fresh; `ForceRefresh` is also forced, while `RefreshTokenIfNeeded` remains conditional.
 - Linter and build errors caused by incorrect construction of embedded RegisteredClaims fields.
 - go mod tidy / import casing issues (added guidance and temporary replace workaround).
 - Token parsing/validation bugs related to date/time handling and claim types.

@@ -284,8 +284,8 @@ Important implementation note:
 ### Lifecycle contract
 
 - `Initialize` blocks until the first token exchange succeeds or the configured retry budget is exhausted. It only retries failures that are still safely pre-send, so a bootstrap credential may be spent after a request reaches TokenSmith and the next lifecycle call must start from fresh material.
-- `GetToken` preserves compatibility by returning without a lifecycle request while the cached access token is fresh. `RefreshTokenIfNeeded` has the same fresh-token no-op behavior.
-- `ForceRefresh` is the explicit API for callers that require acquisition or rotation even while the cached access token is fresh.
+- `GetToken` preserves explicit acquisition/rotation intent even while the cached access token is fresh. `RefreshTokenIfNeeded` returns without a lifecycle request while that token is fresh.
+- `ForceRefresh` also explicitly requests acquisition or rotation, regardless of access-token freshness.
 - `GetToken`, `ForceRefresh`, and `RefreshTokenIfNeeded` share one operation-owned bounded context when a lifecycle request is needed. Concurrent callers wait on the same success or failure, and each caller only cancels its own wait.
 - Completion is atomic. The client either publishes one new token state or leaves the previous state untouched on failure.
 - Refresh rotation does not extend the absolute refresh-family deadline. `refresh_expires_in` is the remaining family lifetime at the moment the server replies.
@@ -343,7 +343,7 @@ if err := client.Initialize(ctx); err != nil {
 
 go client.StartAutoRefresh(ctx)
 
-// GetToken is a no-op while the cached access token is fresh.
+// GetToken explicitly acquires or rotates, even while the token is fresh.
 if err := client.GetToken(ctx); err != nil {
   return err
 }

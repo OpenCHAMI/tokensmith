@@ -168,10 +168,10 @@ Important:
 
 See full guide: [`docs/internal-service-auth.md`](docs/internal-service-auth.md)
 
-`ServiceClient.GetToken` preserves the compatibility contract: it returns the
-cached access token without rotating while that token is fresh. Use
-`ServiceClient.ForceRefresh` only when the caller explicitly needs a new token;
-normal request paths should use `GetToken` or `RefreshTokenIfNeeded`.
+`ServiceClient.GetToken` preserves explicit acquisition/rotation intent even
+while the cached access token is fresh. `ServiceClient.ForceRefresh` has the
+same forced behavior; normal request paths should use `RefreshTokenIfNeeded`,
+which returns without rotating a fresh token.
 
 ### CSM/Keycloak Token Exchange
 
