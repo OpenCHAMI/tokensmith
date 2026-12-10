@@ -57,8 +57,9 @@ The session authority implements the login lifecycle:
 
 1. `Start` keeps the private device code and returns a random transaction handle.
 2. `Poll` consumes approval once, verifies identity and membership, then fixes the
-   absolute deadline. Owner/Maintainer maps to admin, Developer to operator and
-   Reporter to viewer; Guest/nonmember is denied.
+   absolute deadline. By default Owner/Maintainer maps to admin, Developer to
+   operator and Reporter to viewer; Guest/nonmember is denied. An optional
+   `gitlab_role_mapping` can replace these assignments.
 3. `Renew` verifies the same user again, refreshes GitLab credentials when needed
    and rechecks membership within the cache budget. It cannot move the deadline.
 4. `Logout` removes renewal state before contacting GitLab to revoke access.
@@ -163,6 +164,42 @@ Apply this chain to protected consumer resources, not the broker's public
 approval-start/poll endpoints. Route registration and allowed actions remain
 service-owned.
 
+### Composing permissions in a consumer service
+
+Device login and renewal each sign exactly one `role` string in the JWT. Its
+value is `admin`, `operator` or `viewer`. `deviceauth.VerifyPrincipal` accepts
+those three names and puts the verified role in a one-element
+`authz.Principal.Roles` slice. Other authentication integrations can supply
+multiple roles to the generic authorizer, which evaluates each role against
+Casbin policy.
+
+Compose deployment-specific permissions in the consumer service's Casbin
+policy. For example, a service using an RBAC model with a `g(r.sub, p.sub)`
+matcher can grant every mapped `operator` the permissions of two local roles
+by adding these lines to its `policy.csv`.
+
+```csv
+p, role:inventory-reader, /inventory, read
+p, role:node-maintainer, /nodes, write
+```
+
+Bind the JWT role to both local roles in `grouping.csv`.
+
+```csv
+g, role:operator, role:inventory-reader
+g, role:operator, role:node-maintainer
+```
+
+Use objects and actions from the service's route mapper. Load both files at
+service startup with `engine.Builder.WithPolicyPath` and `WithGroupingPath`.
+See the [Casbin-first guide](casbin-first-guide.md) for service wiring.
+These groupings apply to every principal with the `operator` role in that
+service. The JWT continues to carry `operator`.
+
+Signing independently named roles or multiple assignments would require a
+versioned token contract and coordinated changes to the broker, verifier and
+verified principal mapping.
+
 ## Opt-in TokenSmith integration
 
 Enable device-authorization endpoints with the `device_auth` section in
@@ -187,6 +224,45 @@ below describe a hypothetical registration, not a ready-to-use application:
   }
 }
 ```
+
+### Optional GitLab role mapping
+
+Omit `gitlab_role_mapping` (or set it to `null`) to retain the default assignment:
+Owner/Maintainer → `admin`, Developer → `operator`, Reporter → `viewer`, and
+Guest/nonmember → denied. The mapping selects the role signed into the token;
+consumer services still use Casbin rules to decide what that role can do.
+
+To replace the assignment, add this optional object inside `device_auth`:
+
+```json
+{
+  "gitlab_role_mapping": {
+    "owner": "admin",
+    "maintainer": "operator",
+    "developer": "viewer"
+  }
+}
+```
+
+A supplied object is a **complete replacement**, not a merge with defaults. This
+example grants Maintainers `operator` and Developers `viewer`; Reporters and
+Guests are denied because they are not listed. Even Owner is denied if omitted.
+An explicit empty object (`"gitlab_role_mapping": {}`) denies every role. Empty
+objects are preserved when configuration is saved and loaded; they never revert
+to the default mapping.
+
+Keys are case-sensitive: `owner`, `maintainer`, `developer`, `reporter`, `guest`.
+Values must be `admin`, `operator` or `viewer`; omit a key to deny that role.
+Unknown names and empty/unknown target values fail startup validation. Guest
+access is possible only through an explicit mapping. Nonmembers and unrecognized
+GitLab access levels are always denied. Role names and membership are never taken
+from the login request.
+
+The broker snapshots the mapping before serving. Changing the original Go map
+cannot replace active policy; apply configuration changes by restarting the
+broker, which requires fresh session approval. Existing JWTs expire normally.
+Renewal re-evaluates verified membership using the configured mapping when its
+membership cache expires, within the existing cache/token/clock budget.
 
 Register a GitLab application with device authorization and `read_user`. Provision
 an independent project API credential able to read effective membership, such
