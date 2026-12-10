@@ -30,6 +30,7 @@ This page lists environment variables currently used by TokenSmith code paths.
 | `TOKENSMITH_SERVICE_IDENTITY_CA` | `cmd/tokenservice/serve.go` | Fallback value for `--service-identity-ca` (PEM CA bundle for inbound mTLS client cert trust) |
 | `TOKENSMITH_TLS_CERT_FILE` | `cmd/tokenservice/serve.go` | Fallback value for `--tls-cert-file` (TokenSmith HTTPS server certificate) |
 | `TOKENSMITH_TLS_KEY_FILE` | `cmd/tokenservice/serve.go` | Fallback value for `--tls-key-file` (TokenSmith HTTPS server private key) |
+| `TOKENSMITH_LOG_FORMAT` | `cmd/tokenservice/serve.go` | Fallback value for `--log-format`; valid values: `console`, `json`; default `console` |
 
 OIDC runtime configuration notes:
 

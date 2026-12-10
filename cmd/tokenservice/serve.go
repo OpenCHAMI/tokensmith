@@ -125,6 +125,11 @@ var serveCmd = &cobra.Command{
 				debug = parsed
 			}
 		}
+		if !cmd.Flags().Changed("log-format") {
+			if value := strings.TrimSpace(os.Getenv("TOKENSMITH_LOG_FORMAT")); value != "" {
+				logFormat = value
+			}
+		}
 		if debug {
 			zerolog.SetGlobalLevel(zerolog.DebugLevel)
 		} else {
@@ -153,6 +158,7 @@ var serveCmd = &cobra.Command{
 			ServiceIdentityCAPath:      serviceIdentityCAPath,
 			TLSCertFile:                tlsCertFile,
 			TLSKeyFile:                 tlsKeyFile,
+			LogFormat:                  logFormat,
 		}
 
 		// Create key manager
@@ -233,6 +239,7 @@ func init() {
 	serveCmd.Flags().StringVar(&tlsCertFile, "tls-cert-file", "", "Path to TLS server certificate PEM (or set TOKENSMITH_TLS_CERT_FILE)")
 	serveCmd.Flags().StringVar(&tlsKeyFile, "tls-key-file", "", "Path to TLS server private key PEM (or set TOKENSMITH_TLS_KEY_FILE)")
 	serveCmd.Flags().BoolVar(&debug, "debug", false, "Enable debug logging (or set TOKENSMITH_DEBUG=true)")
+	serveCmd.Flags().StringVar(&logFormat, "log-format", "console", "Log format: console or json (or set TOKENSMITH_LOG_FORMAT)")
 
 	rootCmd.AddCommand(serveCmd)
 	serveCmd.Flags().StringVar(&rfc8693BootstrapStorePath, "rfc8693-bootstrap-store", "", "Path to RFC 8693 bootstrap token store (or set TOKENSMITH_RFC8693_BOOTSTRAP_STORE; default: ./data/bootstrap-tokens)")
