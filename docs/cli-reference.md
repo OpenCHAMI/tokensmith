@@ -225,7 +225,7 @@ podman run -d --name tokensmith \
   <your-tokensmith-image>
 ```
 
-The important part is that TokenSmith starts with a durable bootstrap store and refresh store. Those same paths must be used when creating bootstrap tokens.
+The important part is that TokenSmith starts with a durable bootstrap store and refresh store. Those same paths must be used when creating bootstrap tokens. Configure a writable absolute service identity policy store path too, including native bootstrap-only deployments.
 
 #### 2. Exec into the TokenSmith container and mint one token per caller service
 
