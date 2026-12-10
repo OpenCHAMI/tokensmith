@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -20,6 +21,7 @@ import (
 func main() {
 	if err := run(); err != nil {
 		log.Print(err)
+		os.Exit(1)
 	}
 }
 
