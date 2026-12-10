@@ -69,6 +69,16 @@ For stable TokenSmith log fields, event names, failure categories, and redaction
 
 ## Service client lifecycle issues
 
+Configure a writable absolute `TOKENSMITH_SERVICE_IDENTITY_POLICY_STORE` path
+(`--service-identity-policy-store`), including native bootstrap-only deployments.
+Downgrade compatibility for persisted stores is not promised; plan credential
+reissuance or store migration before downgrading.
+
+`GetToken` and `ForceRefresh` explicitly acquire or rotate even while the access
+token is fresh. Use `RefreshTokenIfNeeded` for conditional renewal. Recovery
+after terminal family expiry requires updated clients, valid HTTPS mTLS material,
+and a dedicated service identity policy; bootstrap-only sessions still expire.
+
 ### Symptom: `refresh token expired` or `ErrRefreshTokenExpired`
 
 **Cause**: The refresh family hit its absolute TTL and the client has no mTLS recovery path.
