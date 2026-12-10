@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestServiceClientGetToken_DoesNotUseMTLSForTransientRefreshFailure(t *testing.T) {
+func TestServiceClientForceRefresh_DoesNotUseMTLSForTransientRefreshFailure(t *testing.T) {
 	// Given: valid mTLS material and refresh failures that are not terminal OAuth invalid_grant.
 	for _, test := range []struct {
 		name          string

@@ -62,7 +62,7 @@ func TestServiceClientRefreshTokenIfNeeded_ConditionalOwnerRechecksFreshness(t *
 	assert.Equal(t, int32(1), refreshRequests.Load())
 }
 
-func TestServiceClientGetToken_ForcedCallsRotateAfterSharedOperation(t *testing.T) {
+func TestServiceClientForceRefresh_ForcedCallsRotateAfterSharedOperation(t *testing.T) {
 	// Given: forced token acquisition with the second request held open.
 	var requests atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})

@@ -51,7 +51,7 @@ func TestServiceClientRefreshTokenIfNeeded_CoalescesTerminalExpiryReacquisition(
 	assert.Equal(t, uint64(1), client.Stats().RefreshSuccesses)
 }
 
-func TestServiceClientGetToken_CoalescesFailedMTLSReacquisition(t *testing.T) {
+func TestServiceClientForceRefresh_CoalescesFailedMTLSReacquisition(t *testing.T) {
 	// Given: concurrent callers sharing an mTLS session request that fails.
 	caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "metadata-service")
 	started := make(chan struct{})
@@ -93,7 +93,7 @@ func TestServiceClientGetToken_CoalescesFailedMTLSReacquisition(t *testing.T) {
 	assert.Equal(t, uint64(1), client.Stats().RefreshFailures)
 }
 
-func TestServiceClientGetToken_CanceledWaiterDoesNotStartAnotherLifecycleRequest(t *testing.T) {
+func TestServiceClientForceRefresh_CanceledWaiterDoesNotStartAnotherLifecycleRequest(t *testing.T) {
 	// Given: one mTLS reacquisition is in flight.
 	caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "metadata-service")
 	started := make(chan struct{})
@@ -127,7 +127,7 @@ func TestServiceClientGetToken_CanceledWaiterDoesNotStartAnotherLifecycleRequest
 	assert.Equal(t, int32(1), serviceIdentityCalls.Load())
 }
 
-func TestServiceClientGetToken_OwnerCancellationDoesNotPoisonHealthyWaiter(t *testing.T) {
+func TestServiceClientForceRefresh_OwnerCancellationDoesNotPoisonHealthyWaiter(t *testing.T) {
 	// Given: a session request that outlives its canceled creator.
 	caPEM, certPath, keyPath := writeServiceIdentityCertFiles(t, "metadata-service")
 	requestStarted := make(chan struct{})
