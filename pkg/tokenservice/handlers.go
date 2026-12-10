@@ -317,7 +317,13 @@ func (s *TokenService) newRouter(logger zerolog.Logger) http.Handler {
 // Start starts the HTTP server.
 func (s *TokenService) Start(port int) error {
 	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
-	logger := log.Output(zerolog.ConsoleWriter{Out: os.Stderr})
+	var logger zerolog.Logger
+	switch s.Config.LogFormat {
+	case "json":
+		logger = zerolog.New(os.Stderr).With().Timestamp().Logger()
+	default: // console
+		logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr})
+	}
 
 	addr := fmt.Sprintf(":%d", port)
 	server := &http.Server{

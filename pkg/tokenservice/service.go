@@ -58,6 +58,9 @@ type Config struct {
 	OIDCCAPath                 string
 	MaxExchangeSessionLifetime time.Duration
 	VaultUserInfoFallbackTTL   time.Duration
+
+	// Logging settings
+	LogFormat string
 }
 
 // OIDCProviderConfigUpdate captures mutable single-provider OIDC settings.
