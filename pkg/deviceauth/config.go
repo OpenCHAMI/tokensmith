@@ -12,7 +12,8 @@ var ErrDenied = errors.New("device authorization denied")
 // All durations use seconds. Zero values do not enable a permissive policy.
 // VerifierFile is consumed by tokenservice; the provider receives its contents.
 type Config struct {
-	Issuer          string `json:"issuer"` // GitLab HTTPS origin; no path or query.
+	Issuer          string `json:"issuer"`                     // GitLab HTTPS origin; no path or query.
+	GitLabTimeZone  string `json:"gitlab_time_zone,omitempty"` // IANA timezone of the GitLab instance.
 	ClientID        string `json:"client_id"`
 	ProjectID       int64  `json:"project_id"`
 	ClusterIssuer   string `json:"cluster_issuer"` // Issuer of the resulting cluster JWT.

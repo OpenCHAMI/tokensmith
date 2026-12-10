@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"os"
+	_ "time/tzdata" // Allow GitLab timezone overrides in images without zoneinfo.
 
 	tokenservice "github.com/openchami/tokensmith/pkg/tokenservice"
 	"github.com/spf13/cobra"

@@ -35,6 +35,7 @@ type GitLab struct {
 	config   Config
 	client   *http.Client
 	verifier string
+	timeZone *time.Location
 }
 
 // NewGitLab binds all calls to one configured GitLab origin and application.
@@ -42,8 +43,23 @@ func NewGitLab(config Config, verifier string) (*GitLab, error) {
 	if config.Validate() != nil || strings.TrimSpace(verifier) == "" {
 		return nil, ErrDenied
 	}
+	// GitLab returns a date without a timezone. Default to the earliest
+	// midnight across current civil timezones unless the instance zone is known.
+	timeZone := time.FixedZone("UTC+14", 14*60*60)
+	if config.GitLabTimeZone != "" {
+		// Go treats "Local" as the TokenSmith host's timezone.
+		if config.GitLabTimeZone == "Local" {
+			return nil, ErrDenied
+		}
+		var err error
+		timeZone, err = time.LoadLocation(config.GitLabTimeZone)
+		if err != nil {
+			return nil, ErrDenied
+		}
+	}
 	return &GitLab{
-		config: config,
+		config:   config,
+		timeZone: timeZone,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 			// Never forward OAuth or membership credentials to a redirect target.
@@ -181,23 +197,58 @@ func (g *GitLab) Verify(ctx context.Context, access string, now time.Time) (Iden
 // Membership reads effective project membership, including inherited access.
 // It uses the separate verifier credential, not the user's read_user token.
 func (g *GitLab) Membership(ctx context.Context, user int64) (int, error) {
+	level, expiresAt, err := g.membershipWithExpiry(ctx, user)
+	if err != nil || (!expiresAt.IsZero() && !time.Now().Before(expiresAt)) {
+		return 0, ErrDenied
+	}
+	return level, nil
+}
+
+func (g *GitLab) membershipWithExpiry(ctx context.Context, user int64) (int, time.Time, error) {
 	var member struct {
 		ID              int64           `json:"id"`
 		Level           int             `json:"access_level"`
 		MembershipState json.RawMessage `json:"membership_state"`
+		ExpiresOn       *string         `json:"expires_at"`
 	}
 	status, err := g.call(ctx, "/api/v4/projects/"+strconv.FormatInt(g.config.ProjectID, 10)+"/members/all/"+strconv.FormatInt(user, 10), g.verifier, nil, &member)
 	if err != nil || status != 200 || member.ID != user {
-		return 0, ErrDenied
+		return 0, time.Time{}, ErrDenied
 	}
 	// GitLab Community Edition may omit membership_state.
 	if member.MembershipState != nil {
 		var state string
 		if json.Unmarshal(member.MembershipState, &state) != nil || state != "active" {
-			return 0, ErrDenied
+			return 0, time.Time{}, ErrDenied
 		}
 	}
-	return member.Level, nil
+	if member.ExpiresOn == nil {
+		return member.Level, time.Time{}, nil
+	}
+	date, err := time.Parse(time.DateOnly, *member.ExpiresOn)
+	if err != nil || date.IsZero() || date.Format(time.DateOnly) != *member.ExpiresOn {
+		return 0, time.Time{}, ErrDenied
+	}
+	return member.Level, membershipDateCutoff(date, g.timeZone), nil
+}
+
+// membershipDateCutoff returns the first instant the GitLab calendar reaches
+// the expiry date, including when a clock change repeats or skips midnight.
+func membershipDateCutoff(date time.Time, zone *time.Location) time.Time {
+	// date represents the calendar fields in UTC. Start before midnight in
+	// any IANA zone, then check each offset in chronological order.
+	for start := date.Add(-24 * time.Hour).In(zone); ; {
+		_, offset := start.Zone()
+		_, end := start.ZoneBounds()
+		cutoff := date.Add(-time.Duration(offset) * time.Second)
+		if cutoff.Before(start) {
+			return start.UTC()
+		}
+		if end.IsZero() || cutoff.Before(end) {
+			return cutoff
+		}
+		start = end
+	}
 }
 
 // Revoke retires a GitLab access token without exposing it in errors.
