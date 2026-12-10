@@ -13,6 +13,7 @@ import (
 
 	"github.com/openchami/tokensmith/pkg/keys"
 	"github.com/openchami/tokensmith/pkg/tokenservice"
+	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 )
 
@@ -114,6 +115,20 @@ var serveCmd = &cobra.Command{
 		}
 		if tlsKeyFile == "" {
 			tlsKeyFile = os.Getenv("TOKENSMITH_TLS_KEY_FILE")
+		}
+		if !cmd.Flags().Changed("debug") {
+			if value := strings.TrimSpace(os.Getenv("TOKENSMITH_DEBUG")); value != "" {
+				parsed, err := strconv.ParseBool(value)
+				if err != nil {
+					return fmt.Errorf("invalid TOKENSMITH_DEBUG %q: %w", value, err)
+				}
+				debug = parsed
+			}
+		}
+		if debug {
+			zerolog.SetGlobalLevel(zerolog.DebugLevel)
+		} else {
+			zerolog.SetGlobalLevel(zerolog.InfoLevel)
 		}
 
 		// Create token service configuration
@@ -217,6 +232,7 @@ func init() {
 	serveCmd.Flags().StringVar(&serviceIdentityCAPath, "service-identity-ca", "", "Path to PEM CA bundle trusted for inbound service identity client certificates (or set TOKENSMITH_SERVICE_IDENTITY_CA)")
 	serveCmd.Flags().StringVar(&tlsCertFile, "tls-cert-file", "", "Path to TLS server certificate PEM (or set TOKENSMITH_TLS_CERT_FILE)")
 	serveCmd.Flags().StringVar(&tlsKeyFile, "tls-key-file", "", "Path to TLS server private key PEM (or set TOKENSMITH_TLS_KEY_FILE)")
+	serveCmd.Flags().BoolVar(&debug, "debug", false, "Enable debug logging (or set TOKENSMITH_DEBUG=true)")
 
 	rootCmd.AddCommand(serveCmd)
 	serveCmd.Flags().StringVar(&rfc8693BootstrapStorePath, "rfc8693-bootstrap-store", "", "Path to RFC 8693 bootstrap token store (or set TOKENSMITH_RFC8693_BOOTSTRAP_STORE; default: ./data/bootstrap-tokens)")
