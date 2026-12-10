@@ -275,7 +275,7 @@ func (p *SimpleProvider) validateTokenLocally(token string) (*IntrospectionRespo
 
 	return &IntrospectionResponse{
 		Active:    active,
-		Username:  getStringFromClaims(claims, "sub"),
+		Username:  firstNonEmptyString(getStringFromClaims(claims, "username"), getStringFromClaims(claims, "preferred_username"), getStringFromClaims(claims, "sub")),
 		ExpiresAt: int64(exp),
 		IssuedAt:  int64(getFloat64FromClaims(claims, "iat")),
 		Claims:    claimsMap,
